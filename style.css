@@ -1,0 +1,11 @@
+*{box-sizing:border-box}body{background:#f5f6f7;color:#142134;margin:0;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}header,main{width:min(1180px,91%);margin:auto}header,.logo,nav,#filters,dialog div,.line{display:flex;align-items:center;justify-content:space-between}header{height:83px}.logo{font-weight:800;font-size:23px;gap:9px}.logo svg{color:#1252ef}.logo small{font:italic 900 14px Arial;letter-spacing:.6px}.net{color:#506075;font-size:13px}.net:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#22ac7a;margin-right:9px}a,button{color:inherit;text-decoration:none;cursor:pointer;font:inherit;border:0;background:none;padding:0}#hero{overflow:hidden;position:relative;isolation:isolate;color:white;background:#07192e;border-radius:22px;padding:clamp(30px,5vw,72px);min-height:345px;display:flex;align-items:center}#hero:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#07192e 24%,#07192eeb 29%,transparent 65%),url(court.jpg) right 48% / 76% auto no-repeat;z-index:-1}b{font:700 12px Arial;letter-spacing:2px;color:#cdf854}h1{font-size:clamp(42px,5vw,70px);line-height:1.1;margin:17px 0 13px}p{font-size:16px;color:#e2e9fa;margin:0 0 39px}.go{display:inline-block;background:#d0fa5a;color:#102034;padding:15px 24px;border-radius:30px;font-weight:700;margin-right:24px}.go:hover{background:white}#share:hover,a:hover{text-decoration:underline}
+.guide{margin:36px auto 0}h2{font-size:22px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+article{padding:24px;background:white;border-radius:18px}
+article span{float:right;font:italic 800 23px Arial;color:#4764d9}
+h3{margin:0 0 14px;font-size:19px}
+article p,footer{font-size:15px;color:#536379;line-height:1.9;margin:0}
+kbd{padding:2px 7px;border-radius:5px;background:#edf2f8;color:#18335c;font:600 14px system-ui}
+footer{margin:25px 0 42px;font-size:13px}
+@media(max-width:900px){#hero:before{background-size:cover,cover;background-position:center,25% center}.steps{gap:10px}article{padding:18px}}
+@media(max-width:680px){header{height:68px}.steps{grid-template-columns:1fr}#hero:before{background-position:center,10% center;opacity:.75}#hero{padding:24px}#share{font-size:13px}.go{margin-right:14px;padding:14px 17px}.logo small{display:none}.guide{margin-top:24px}}

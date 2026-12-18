@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>羽境 · 海岸球场</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./style.css">
+<header><div class="logo"><svg viewBox="0 0 44 44" width="40" fill="currentColor"><path d="M3 6h12l6 18-6 8zm15 0h10L19 34l-3-1zm13 0h11L25 31l-5 3zM14 35l10-2a5.4 5.4 0 1 1-10 2"/></svg>羽境 <small>YUJING</small></div><div class="net" id="net">公开试玩</div></header>
+<main><section id="hero"><div><b>GAME BUILD　 /　 R1</b><h1>贯穿触球</h1><p>海岸球场 · 定点高球训练</p><a class="go" href="./Game-R1/">进入球场　↗</a><button id="share">复制链接</button></div></section>
+
+<section class="guide"><h2>第一记杀球</h2>
+<div class="steps">
+<article><span>01</span><h3>发球</h3><p>按下 <kbd>空格</kbd> 开始回合。默认开启辅助追球，先熟悉击球时机。</p></article>
+<article><span>02</span><h3>瞄准</h3><p>移动鼠标选择落点。瞄直线打杀球，瞄大斜线打劈杀。</p></article>
+<article><span>03</span><h3>进攻</h3><p>等白圈收拢，按 <kbd>K</kbd> 或鼠标右键挥拍。手机上可横屏操作。</p></article>
+</div></section>
+<footer>在球场左下角打开设置，可以切换「原版」和「R1 · 贯穿触球」。</footer></main>
+<script>
+const share=document.querySelector('#share')
+share.onclick=async()=>{const url=document.querySelector('.go').href
+try{await navigator.clipboard.writeText(url);share.textContent='已复制 ✓';setTimeout(()=>share.textContent='复制链接',1700)}
+catch{prompt('复制试玩链接',url)}}
+</script></html>
