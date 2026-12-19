@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>羽境 RearLab · 后场中国跳 / 马来步</title>
+<link rel="stylesheet" href="style.css">
+<body>
+<header>
+<div>
+<small>R1.9 原球场 / 独立专项页</small>
+<h1>羽境 RearLab</h1>
+<p>右手单打正手后场中国跳、头顶区马来步 · A 原逻辑 / B 专项同步</p>
+</div>
+<nav>
+<a href="../index.html">← 返回实验首页</a>
+<a href="../../index.html">总首页</a>
+<a href="../../match/index.html">正式比赛</a>
+</nav>
+</header>
+<main>
+<section class="toolbar card">
+<div class="group">
+<span>专项</span>
+<button data-scene="china" class="active">正手后场中国跳</button>
+<button data-scene="malay">头顶区马来步</button>
+</div>
+<div class="group">
+<span>播放</span>
+<button id="play">暂停</button>
+<button id="reset">重播</button>
+<button id="frame">逐帧</button>
+<select id="rate" aria-label="速度">
+<option value="1">1×</option>
+<option value="0.25">0.25×</option>
+</select>
+</div>
+<div class="group">
+<span>机位</span>
+<select id="camera" aria-label="机位">
+<option value="game">球场视角</option>
+<option value="profile">侧面全景</option>
+<option value="close">近景</option>
+<option value="top">俯视</option>
+</select>
+</div>
+<div class="group statusGroup">
+<span class="statusTag">B-only</span>
+<span id="engineHint">等待引擎就绪</span>
+</div>
+</section>
+<section class="hero">
+<section class="views">
+<article class="card pane">
+<div class="paneHead">
+<strong>A 原逻辑</strong>
+<span class="headMeta"><span id="phaseA">加载中…</span><em id="errorA">触球误差：—</em></span>
+</div>
+<iframe id="base" title="A 原逻辑"></iframe>
+<details class="statsDetail">
+<summary>详细读数</summary>
+<pre id="statsA"></pre>
+</details>
+</article>
+<article class="card pane">
+<div class="paneHead">
+<strong>B 专项同步</strong>
+<span class="headMeta"><span id="phaseB">加载中…</span><em id="errorB">触球误差：—</em></span>
+</div>
+<iframe id="trial" title="B 专项同步"></iframe>
+<details class="statsDetail">
+<summary>详细读数</summary>
+<pre id="statsB"></pre>
+</details>
+</article>
+</section>
+<section id="timingEditor" class="card editor">
+<div class="editorHead">
+<div>
+<small>马来步 · 击球时序编辑器</small>
+<h2 id="sceneTitle">正手后场中国跳</h2>
+<p id="timingCaption">仅 B 马来步有效；A 维持原逻辑做同钟对照。</p><p class="mobileNote">触球瞬间自动对齐，调节主要看触球前后的动作；推荐参数保持 0。</p>
+</div>
+<div class="statusTag">B only</div>
+</div>
+<div class="editorGrid">
+<div id="timingFields" class="timingFields"></div>
+<aside class="editorSide">
+<div class="buttonRow">
+<button id="zeroTiming">归零三步版</button>
+<button id="applyRecommended">应用推荐</button>
+<button id="syncReplay">同步重播</button>
+<button id="touchFrame">固定触球帧</button>
+</div>
+<details class="recommendDetail">
+<summary>推荐值（折叠）</summary>
+<pre id="timingCurrent"></pre>
+</details>
+<div class="schemeRow">
+<select id="schemeSelect" aria-label="本机方案"><option value="">选择本机方案</option></select>
+<button id="saveScheme">保存本机方案</button>
+<button id="restoreScheme">恢复本机方案</button>
+</div>
+<details class="engineDetail">
+<summary>更多信息</summary>
+<p id="timingStatus">引擎未提供 setTiming() / recommendedTiming()，仅可编辑本机方案。</p>
+</details>
+</aside>
+</div>
+</section>
+</section>
+<section class="summary card">
+<div class="summaryTop">
+<div>
+<strong>当前展示</strong>
+<p id="sceneExplain">A/B 采用同一来球窗口对照，重点核对支撑起跳 → 悬空触球 → 落地缓冲 → 蹬回是否连续、无停顿。</p>
+</div>
+<div id="delta"></div>
+</div>
+<details>
+<summary>阶段说明</summary>
+<ol>
+<li>准备步</li>
+<li>支撑起跳</li>
+<li>悬空</li>
+<li>触球</li>
+<li>落地缓冲</li>
+<li>蹬回</li>
+</ol>
+<p>提示：A/B 接收同一条喂球；脚数包含准备、收步与回动。B 版只在内存里 patch R1.9 的后场专项逻辑，不改正式游戏文件。</p>
+</details>
+</section>
+</main>
+<p style="width:min(1480px,calc(100vw - 28px));margin:0 auto 18px;color:#a8bad9"><a href="../index.html">← 返回实验首页</a></p><script src="app.js"></script>
+</body>
+</html>

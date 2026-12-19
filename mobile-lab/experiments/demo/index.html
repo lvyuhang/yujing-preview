@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>羽境 Studio · 单项演示</title>
+<link rel="stylesheet" href="style.css">
+<body>
+<nav class="topbar">
+<a href="../index.html">← 返回实验首页</a>
+<a href="../../index.html">总首页</a>
+<a href="../../match/index.html">正式比赛</a>
+<a href="../movement/index.html">全场步伐</a>
+<a href="../rearlab/index.html?shot=malay">后场专项</a>
+</nav>
+<div class="demoWrap">
+<section>
+<h1 id="sceneTitle">单项演示</h1>
+<p class="metaCopy">实验页：单屏运行，避免与 A/B 页面同时占用多个 WebGL。保留慢放、调参与返回首页。</p>
+<div class="moduleTabs" id="moduleTabs"></div>
+<div id="screen"></div>
+<div class="row controls">
+<button id="run">暂停</button><button id="again">重播</button><button id="next">逐帧</button>
+<select id="pace" aria-label="速度"><option value="1">1× 常速</option><option value=".5">0.5×</option><option value=".25">0.25× 慢放</option></select>
+<select id="view" aria-label="机位"><option value="game">球场视角</option><option value="profile">侧面全景</option><option value="close">人物近景</option><option value="top">俯视全场</option></select>
+</div>
+<div id="phase"></div>
+<div id="readout"></div>
+</section>
+<aside>
+<h2>场景设置</h2>
+<div id="options"></div>
+<h2>演示规则</h2>
+<p id="explain"></p>
+<p><a href="../index.html">← 返回实验首页</a></p>
+</aside>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

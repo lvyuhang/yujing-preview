@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>羽境 · 手机试玩</title>
+<meta name="description" content="羽境手机试玩：正式比赛与实验演示。">
+<style>
+*{box-sizing:border-box}html,body{margin:0}body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:linear-gradient(180deg,#081326,#0d1d34 40%,#09121f);color:#eef4ff}
+a{text-decoration:none;color:inherit}main{width:min(980px,100vw);margin:auto;padding:20px 16px 48px;display:grid;gap:18px}.card{background:#101b30d9;border:1px solid #ffffff18;border-radius:22px;padding:18px;box-shadow:0 18px 54px #00000030}.hero{display:grid;gap:14px}.badge{display:inline-flex;width:max-content;padding:6px 10px;border-radius:999px;background:#e2ff5914;border:1px solid #e2ff5960;color:#e2ff59;font-weight:800;letter-spacing:.04em}.hero h1,.card h2{margin:0}.hero h1{font-size:clamp(30px,8vw,46px);line-height:1.08}.hero p,.card p,.tips li{margin:0;color:#c9d7f0}.cta{display:grid;gap:10px}.primary,.secondary,.tile{display:block;border-radius:18px;padding:16px 18px;border:1px solid #ffffff22}.primary{background:linear-gradient(135deg,#f5ff98,#c8ef39);color:#10203a;font-weight:900;font-size:22px;text-align:center}.secondary{background:#ffffff0d}.tiles{display:grid;gap:12px}.tile{background:#ffffff08}.tile b{display:block;font-size:18px;margin-bottom:6px}.meta{display:grid;gap:6px;font-size:13px;color:#abc0e6}.grid{display:grid;gap:12px}.tips{padding-left:18px;margin:0;display:grid;gap:6px}.sectionTitle{display:flex;align-items:center;justify-content:space-between;gap:10px}.pill{font-size:12px;padding:4px 9px;border-radius:999px;background:#ffffff10;border:1px solid #ffffff22;color:#d8e5ff}@media(min-width:860px){.grid.two{grid-template-columns:1.2fr .8fr}.tiles{grid-template-columns:1fr 1fr}}
+</style>
+<main>
+<section class="card hero">
+<span class="badge">正式比赛</span>
+<h1>羽境 · 手机试玩</h1>
+<p>正式可玩入口基于 <strong>R1.9 经典球场</strong>。手机建议横屏，左手摇杆跑位，右侧大按钮击球。</p>
+<div class="cta">
+<a class="primary" href="match/index.html">开始比赛</a>
+<a class="secondary" href="experiments/index.html">进入实验演示</a>
+</div>
+<div class="meta">
+<span>横屏体验最佳；竖屏可先进入首页再切换。</span>
+<span>正式比赛与实验演示已分开，便于快速试玩与对照。</span>
+</div>
+</section>
+<section class="grid two">
+<section class="card">
+<div class="sectionTitle"><h2>操作说明</h2><span class="pill">正式比赛</span></div>
+<ul class="tips">
+<li>左手拖动摇杆移动。</li>
+<li>右侧两个大按钮负责常规控制与进攻击球。</li>
+<li>发球后即可触控对打；保留慢放、调参等实验入口在演示区。</li>
+</ul>
+</section>
+<section class="card">
+<div class="sectionTitle"><h2>试玩说明</h2><span class="pill">手机优先</span></div>
+<ul class="tips">
+<li>正式比赛建议直接从“开始比赛”进入。</li>
+<li>实验演示保留 A/B、慢放、调参与专项编辑。</li>
+<li><a href="licenses/THIRD-PARTY-LICENSES.txt">查看第三方许可证</a></li>
+</ul>
+</section>
+</section>
+<section class="card">
+<div class="sectionTitle"><h2>实验演示</h2><span class="pill">A/B、慢放、调参</span></div>
+<div class="tiles">
+<a class="tile" href="experiments/movement/index.html"><b>全场步伐 V3 / 网前</b><span>正式 R1.9 基准对比，支持 A/B、0.25×、机位切换与参数调节。</span></a>
+<a class="tile" href="experiments/rearlab/index.html?shot=malay"><b>马来步时序编辑器 / 中国跳</b><span>后场专项 A/B，支持中国跳与马来步、慢放、逐帧与本机方案。</span></a>
+<a class="tile" href="experiments/demo/index.html?module=stroke"><b>击球演示</b><span>高远、吊、杀、平抽与网前搓球，支持近景、慢放与返回首页。</span></a>
+<a class="tile" href="experiments/demo/index.html?module=timing"><b>触球时机演示</b><span>提前、延迟或手动击球，对照时机与回球结果。</span></a>
+<a class="tile" href="experiments/demo/index.html?module=flight"><b>球路物理演示</b><span>球路、弧线、飞行时间与落点展示。</span></a>
+<a class="tile" href="experiments/demo/index.html?module=ai"><b>AI 对抗演示</b><span>难度、反应时间、追球与回球选择展示。</span></a>
+<a class="tile" href="experiments/demo/index.html?module=rules"><b>发球 / 比赛规则演示</b><span>11 分制、发球区、判罚和发球权演示。</span></a>
+</div>
+</section>
+</main>
+</html>

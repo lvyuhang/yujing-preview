@@ -1,0 +1,13 @@
+第三方许可证与署名
+==================
+
+1. Three.js
+   - 用途：正式比赛页及实验引擎页内嵌 3D 运行时
+   - 许可证：MIT License
+   - 说明：许可证声明保留在嵌入的 HTML 成品注释中
+
+2. MultiSenseBadminton 数据样本
+   - 说明：嵌入页面注释注明来源
+   - 来源：Kim, SeungJun et al., MultiSenseBadminton, Data Archive Part 2
+   - DOI：https://doi.org/10.6084/m9.figshare.25383001.v1
+   - 许可证：CC0 1.0

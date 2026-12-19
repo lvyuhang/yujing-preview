@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>羽境 Studio · 全场步伐 V3</title>
+<link rel="stylesheet" href="style.css">
+<body>
+<nav class="topbar">
+<a href="../index.html">← 返回实验首页</a>
+<a href="../../index.html">总首页</a>
+<a href="../../match/index.html">正式比赛</a>
+<a class="rear-link" href="../rearlab/index.html?shot=malay">马来步时序编辑器</a>
+</nav>
+<p class="tipbox">实验页：建议横屏。可切 0.25×、脚部特写、A/B 对比，并保留参数调节与返回首页。</p>
+<main id="movement">
+<aside>
+<h2>演示路线</h2>
+<nav>
+<button data-route="six">六点回中</button>
+<button data-route="front">前场上网</button>
+<button data-route="side">中场横移</button>
+<button data-route="back">侧身后退</button>
+<button data-route="reverse">急停反向</button>
+<button data-route="random">随机跑位</button>
+<button data-route="manual">手动控制</button>
+</nav>
+<h2>定点往返</h2>
+<div class="court">
+<button data-point="0">左前</button><button data-point="1">右前</button>
+<button data-point="2">左中</button><button data-point="3">右中</button>
+<button data-point="4">左后</button><button data-point="5">右后</button>
+</div>
+<p>点击点位，循环练习单条路线。</p>
+</aside>
+<section>
+<div class="row head">
+<h1>全场步伐 · Studio</h1>
+<a class="rear-link" href="../rearlab/index.html?shot=malay">后场专项</a>
+<label><input type="checkbox" id="trail" checked> 轨迹</label>
+<label><input type="checkbox" id="compare" checked> 基准对比</label>
+</div>
+<div id="views" class="single">
+<div id="base"></div><div id="trial"></div>
+</div>
+<div class="row controls">
+<button id="play">暂停</button><button id="reset">重播</button><button id="frame">逐帧</button>
+<select id="rate" aria-label="播放速度"><option value="1">1× 常速</option><option value="0.5">0.5×</option><option value="0.25">0.25× 慢放</option></select>
+<select id="camera" aria-label="机位"><option value="game">游戏视角</option><option value="side">侧面跟随</option><option value="front">正面跟随</option><option value="top">俯视全场</option><option value="feet">脚部特写</option></select>
+</div>
+<div id="stats"></div>
+<p id="notice" role="status">正在加载 R1.9 球场…</p>
+</section>
+<aside>
+<div class="row"><h2>实验参数</h2><button id="defaults">恢复默认</button></div>
+<select id="technique" aria-label="实验步法"><option value="v3">B · 单打全场步伐 V3</option><option value="combo">B · 组合步法 V2</option><option value="classic">B · 经典步法 V1</option></select>
+<div id="params"></div>
+<select id="presets" aria-label="本机方案"><option value="">选择本机方案</option></select>
+<div class="row"><button id="save">保存方案</button><button id="export">导出 JSON</button></div>
+<p>悬停查看参数解释。V3：橙环是人体停位，青球是实际触球点。仅在此页生效。</p>
+</aside>
+</main>
+<dialog>
+<form method="dialog"><button>关闭</button></form>
+<h1>全场步伐 · 演示规则</h1>
+<h2>路线与操作</h2>
+<p>组合步法：准备时分腿，前场右脚跨步，中场侧蹬，后场转髋交叉。落脚后直接蹬回，回中再分腿。自动演示按目标预排落脚，手动模式按实际运动方向调整，没有自动到点或自动回中。</p>
+<p>从己方半场中心出发，依次跑向左前、右中、左后、右前、左中、右后，每次到点后回中。急停反向会从左中直接折返右中。随机路线重播时复用相同顺序。</p>
+<p>手动控制：WASD 或方向键移动，Shift 冲刺 0.32 秒，冷却 2.2 秒。逐帧每次推进 1/60 秒。本页关闭 AI、发球、辅助追球和击球锁定。</p>
+<h2>怎样做公平对比</h2>
+<p>单画面按实验人物所在位置导航。开启对比后，A 使用锁定的 R1.9 参数，B 接收与 A 完全相同的方向输入。调速后 B 可能不到点或越过目标。修改后点重播，从同一起点重新比较。</p>
+<p>普通前进目标速度为 4.82 × 移动倍率（默认 0.92），并步、交叉步另有系数。步幅调大只会改变迈步节奏，不会直接提升移速。落脚数按脚部轨迹由离地变为着地累计，包含收步。</p>
+<p>建议先用常速判断节奏，再切到 0.25× 与脚部特写，检查支撑脚和急停。方案保存在当前浏览器，不会自动写入游戏。</p>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
