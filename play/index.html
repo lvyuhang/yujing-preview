@@ -5,8 +5,8 @@
 <body><p id="status">正在检查更新…</p><button hidden onclick="location.reload()">重新加载</button>
 <script>
 (async()=>{
- const bundled=[{"hash":"1a2d3e8a2b3faa3aa4c1192571fe72ae5f34d35ab8c69342d8b939d231c9ff60","size":716529},{"hash":"bad1bd57cc9359e6fb82a20edac67276bc796d2f377108a659b73dc15213d3b9","size":871859}];
- const key='super10.current',base='4c120523a19c1a281413eb7b3463fdf6fd6d180ae1f3ce28cf40bf3debac48d9',valid=v=>/^[a-f0-9]{64}$/.test(v);
+ const bundled=[{"hash":"d49eb9540262f099a457cf7804fb5d0a424fed5124c9c5384ee5c6b2b1b9ec73","size":716546},{"hash":"bad1bd57cc9359e6fb82a20edac67276bc796d2f377108a659b73dc15213d3b9","size":871859}];
+ const key='super10.current',base='b91ef1298395fa01ac8e8606e3568ac43b1c2964f433186c6c2b1e729533fca2',valid=v=>/^[a-f0-9]{64}$/.test(v);
  let current=base,cache,busy=false,played=false,started=false,manifest;
  const label=document.querySelector('#status');
  try{const v=localStorage.getItem(key);if(valid(v))current=v}catch{}
