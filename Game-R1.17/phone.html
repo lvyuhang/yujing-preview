@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>羽境 · 手机横屏试玩</title>
+<style>*{box-sizing:border-box}body{grid-template-columns:100%;grid-template-rows:100%;margin:0;background:#15171c;display:grid;place-items:center;height:100dvh;overflow:hidden}main{position:relative;width:872px;height:418px;border-radius:51px;border:2px solid #95999f;background:#060709;box-shadow:0 14px 34px #0008,inset 0 0 0 3px #34363a;display:grid;place-items:center}iframe{width:844px;height:390px;border:none;border-radius:37px}main:after{content:"";position:absolute;bottom:18px;background:#fff9;width:142px;height:4px;border-radius:3px;pointer-events:none}</style>
+<main><iframe title="手机横屏对局" src="./?v=79ae97a8a62600&amp;mobile=1" allow="fullscreen"></iframe></main>
+<script>function fit(){document.querySelector('main').style.transform='scale('+Math.min(1,(innerWidth-12)/872,(innerHeight-12)/418)+')'}onresize=fit;fit()
+const game=document.querySelector('iframe');
+game.addEventListener('load',()=>game.focus());
+for(const type of ['keydown','keyup']){
+ window.addEventListener(type,event=>{
+  if(event.metaKey||event.ctrlKey||event.altKey||! /^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(event.code))return;
+  event.preventDefault();
+  game.focus();
+  game.contentWindow.dispatchEvent(new KeyboardEvent(type,{code:event.code,repeat:event.repeat}))
+ })
+}
+</script></html>
