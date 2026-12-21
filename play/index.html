@@ -1,43 +1,82 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>羽毛球超级10联赛</title>
+<link rel="icon" href="data:,"><title>羽毛球超级10联赛</title>
 <style>body{margin:0;background:#10172b;color:white;font:16px system-ui;display:grid;place-content:center;height:100vh;text-align:center}button{background:#e2ff59;color:#10172b;padding:12px;border:0;border-radius:20px}</style>
 <body><p id="status">正在检查更新…</p><button hidden onclick="location.reload()">重新加载</button>
 <script>
 (async()=>{
- const key='super10.current',base='5fb9643868562edf07a9531973e50fb75890ec36419039406124c7ff2c44b337';
- const valid=v=>/^[a-f0-9]{64}$/.test(v);
- let current=base,cache,busy=false,played=false;
+ const key='super10.current',base='0cbd30973370b83dff02bf61f6181cd645f26eba6dc28f0f752820fe79233d88',valid=v=>/^[a-f0-9]{64}$/.test(v);
+ let current=base,cache,busy=false,played=false,started=false,manifest;
+ const label=document.querySelector('#status');
  try{const v=localStorage.getItem(key);if(valid(v))current=v}catch{}
- async function read(path,ms,mode){
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),ms);
+ async function read(path,timeout,mode,progress){
+  const controller=new AbortController();
+  let timer;
+  const reset=()=>{clearTimeout(timer);timer=setTimeout(()=>controller.abort(),timeout)};
+  reset();
   try{
    const r=await fetch(path,{cache:mode,signal:controller.signal});
    if(!r.ok)throw Error('HTTP '+r.status);
-   return await r.text()
+   if(!r.body?.getReader||!progress)return await r.text();
+   const reader=r.body.getReader(),decoder=new TextDecoder();
+   let text='';
+   while(true){
+    const {value,done}=await reader.read();
+    if(done)return text+decoder.decode();
+    reset();progress(value.length);
+    text+=decoder.decode(value,{stream:true})
+   }
   }finally{clearTimeout(timer)}
  }
  async function latest(){
   try{
-   const v=JSON.parse(await read('version.json?t='+Date.now(),3000,'no-store')).sha256;
-   if(valid(v))return v
+   const info=JSON.parse(await read('version.json?t='+Date.now(),3500,'no-store'));
+   if(valid(info.sha256)){manifest=info;return info.sha256}
   }catch{}
   return current
  }
- async function load(v){
+ async function cached(file){
+  try{return await (await cache?.match(file))?.text()}catch{}
+ }
+ async function verify(text,v){
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+  if(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')!==v)throw Error('Incomplete game')
+ }
+ async function download(v){
+  const parts=manifest?.sha256===v&&manifest.parts;
+  if(!Array.isArray(parts)||parts.length!==2||!parts.every(p=>valid(p.hash)&&p.size>0))
+   return read('game-'+v+'.html',45000,'force-cache',()=>{});
+  let bytes=0;
+  const total=parts[0].size+parts[1].size;
+  function progress(n){
+   bytes+=n;
+   if(!started)label.textContent='正在加载球场 · '+Math.min(99,Math.floor(100*bytes/total))+'%'
+  }
+  const [program,data]=await Promise.all(parts.map(async p=>{
+   const file='part-'+p.hash+'.txt';
+   const hit=await cached(file);
+   if(hit){progress(p.size);return hit}
+   const text=await read(file,30000,'force-cache',progress);
+   await verify(text,p.hash);
+   try{await cache?.put(file,new Response(text))}catch{}
+   return text
+  }));
+  const values=data.split('\n');let index=0;
+  return program.replace(/~S10_PACK~/g,()=>values[index++])
+ }
+ async function load(v,hit){
   const file='game-'+v+'.html';
-  let html;
-  try{html=await (await cache?.match(file))?.text()}catch{}
+  let html=hit||await cached(file);
   if(!html){
-   html=await read(file,18000,'force-cache');
-   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(html));
-   if(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')!==v)throw Error('Incomplete game');
+   html=await download(v);
+   await verify(html,v);
    try{
     if(cache){
      await cache.put(file,new Response(html));
+     const keep=new Set([file,'game-'+current+'.html']);
+     for(const p of manifest?.parts||[])keep.add('part-'+p.hash+'.txt');
      for(const req of await cache.keys()){
-      const name=new URL(req.url).pathname.split('/').pop();
-      if(name!==file&&name!=='game-'+current+'.html')await cache.delete(req)
+      if(!keep.has(new URL(req.url).pathname.split('/').pop()))await cache.delete(req)
      }
     }
    }catch{}
@@ -59,13 +98,15 @@
  try{
   const check=latest();
   try{cache=await caches.open('super10-play-v1')}catch{}
-  const wanted=await check;
-  document.querySelector('#status').textContent='正在加载球场…';
+  const [wanted,local]=await Promise.all([check,cached('game-'+current+'.html')]);
+  label.textContent='正在加载球场…';
   let html;
-  for(const v of new Set([wanted,current,base])){
-   try{html=await load(v);current=v;break}catch{}
+  try{html=await load(wanted,wanted===current?local:null);current=wanted}
+  catch(error){
+   if(!local)throw error;
+   html=local
   }
-  if(!html)throw Error('No playable build');
+  started=true;
   document.open();document.write(html);document.close();
   document.documentElement.dataset.build=current;
   for(const name of ['pointerdown','touchstart','keydown'])addEventListener(name,()=>{played=true},{capture:true,once:true,passive:true});
