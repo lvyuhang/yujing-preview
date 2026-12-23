@@ -1463,13 +1463,41 @@ return {skinMaterial:handMat,level(x){force=x},get far(){return far},set,settle,
 // Lee Chong Wei, from his three-view sheet. Shared builders are in athlete.js.
 window.athleteLooks=window.athleteLooks||{};
 window.athleteLooks[0]={skin:0xf5b981,build(kit){
-const {T,DETAIL,put,facet,texture,canvas,geometry,withFar,grid,headAnchor,Shape,sculptFace,at,v,mix,smooth,clamp,rgb,shade,skinTone,facePaint,limbs,neck,shirtArt,shirt,shorts,shoes}=kit;
-const {sin,cos,abs,max,PI}=Math,tau=PI*2;
+const {T,DETAIL,put,facet,canvas,geometry,headAnchor,Shape,sculptFace,at,v,mix,smooth,clamp,rgb,shade,skinTone,facePaint,limbs,neck,shirtArt,shirt,shorts,shoes}=kit;
+const {sin,cos,abs,min,max,PI}=Math,tau=PI*2;
 limbs({muscle:.85});neck();
 // ---- head ----------------------------------------------------------------------
 // Control points were measured on the reference sheet: x from the centre line and
 // y down on the front view, d across the side view. All three share one scale.
-const head=new Shape(.82,DETAIL&&max(2,DETAIL)),core=v(0,1.70,-.02);head.fit=.7;head.hollow=1.4;
+const core=v(0,1.70,-.02),LOOK={...kit.FACESKIN,soft:.8,sheen:.05};
+// Broad planes with rounded edges, as on the sheet: every plane keeps a flat middle, and a band
+// along its rim turns towards the neighbouring planes. Points of one group share their normals.
+class Planes{
+ constructor(){this.list=[]}
+ poly(points,color,{inside,uv,group='skin',band=11}={}){
+  const n=v(),mid=points.reduce((a,q)=>a.add(q),v()).multiplyScalar(1/points.length);
+  for(let i=1;i<points.length-1;i++)n.add(points[i].clone().sub(points[0]).cross(points[i+1].clone().sub(points[0])));
+  if(inside&&n.dot(mid.clone().sub(inside))<0){points=[...points].reverse();n.negate()}
+  this.list.push({points,color,uv,group,band:band/1912,n,unit:n.clone().normalize(),mid})
+ }
+ build(){
+  const p=[],c=[],u=[],m=[],idx=[],sums=new Map(),key=(q,g)=>g+[q.x,q.y,q.z].map(x=>Math.round(x*2e4));
+  for(const f of this.list)for(const q of f.points){const k=key(q,f.group);sums.has(k)?sums.get(k).add(f.unit):sums.set(k,f.unit.clone())}
+  for(const f of this.list){
+   const N=f.points.length,start=p.length/3,add=(q,n)=>{p.push(q.x,q.y,q.z);m.push(n.x,n.y,n.z);const k=typeof f.color==='function'?f.color(q):f.color;c.push(k.r,k.g,k.b);u.push(...(f.uv?f.uv(q):[.004,.996]))};
+   for(const q of f.points)add(q,sums.get(key(q,f.group)).clone().normalize());
+   for(let i=0;i<N;i++){ // inset each corner along its bisector
+    const q=f.points[i],a=f.points[(i+N-1)%N].clone().sub(q),b=f.points[(i+1)%N].clone().sub(q),la=a.length(),lb=b.length();a.divideScalar(la);b.divideScalar(lb);
+    const half=Math.acos(clamp(a.dot(b),-1,1))/2,step=min(f.band/max(.25,sin(half)),.38*min(la,lb),.45*q.distanceTo(f.mid));
+    const way=a.add(b);if(way.lengthSq()<1e-6)way.copy(f.mid).sub(q);add(q.clone().addScaledVector(way.normalize(),step),f.unit)
+   }
+   for(let i=0;i<N;i++){const j=(i+1)%N;idx.push(start+i,start+j,start+N+j,start+i,start+N+j,start+N+i)}
+   for(let i=1;i<N-1;i++)idx.push(start+N,start+N+i,start+N+i+1)
+  }
+  const g=geometry(p,idx,u,c);g.setAttribute('normal',new T.Float32BufferAttribute(m,3));return g
+ }
+}
+const head=new Planes(),tuft=new Planes(),ears=new Shape(.4);
 // The face is moulded the way Momota's is: one smooth surface from measured sections, broad
 // planes, painted features. The cheeks dip a little below the cheekbone, no more than that.
 const X0=[0,20,46,88,132,178,212,230,238,206];
@@ -1499,42 +1527,28 @@ const face=[
 ];
 const skin=sculptFace(face,{jaw:[[74,852,230],[100,834,300],[136,806,372],[175,768,434],[211,718,477]],
  over:[[57,537],[66,514],[82,500],[106,493],[133,493],[155,500],[176,511]],beneath:[[60,536],[78,541],[102,543],[132,538],[152,530],[168,516]]});
+// The sheet's jaw ends in one clean plane behind the ear. The face table crumples there, so
+// tuck it just under that plane.
+for(const shape of [skin[0],skin[0].coarse])for(let i=0,p=shape.p;i<p.length;i+=3){
+ const d=(112-p[i+2]*478)*4,y=(955-p[i+1]*478)*4;if(d<456||y<632)continue;
+ const u=clamp((d-452)/124,0,1),most=mix(mix(238,226,u),mix(204,150,u),clamp((y-660)/70,0,1))-10*smooth(d,456,474);
+ p[i]=clamp(p[i],-most/1912,most/1912)
+}
 // Hair: shaved sides, solid cap, then a swept crest of large shards.
-const FADE=rgb(0x62504a),FADED=rgb(0x7a6052),HAIR=rgb(0x43353a);
+const FADE=rgb(0x54433f),HAIR=rgb(0x30272a);
 const B={
  a1:[229,306,350],a2:[238,390,354],a3:[246,446,406],a4:[241,574,418],a5:[243,580,450],a6:[248,507,492],a7:[251,497,570],
  w1:[274,335,520],w2:[250,378,672],w3:[126,440,762],w0:[0,452,774],
- e1:[232,600,626],e2:[168,730,572],e3:[126,768,600],e0:[0,772,606],r1:[136,575,724],r0:[0,575,736],
+ e1:[232,600,626],e2:[150,718,576],e3:[112,760,600],e0:[0,772,606],r1:[136,575,724],r0:[0,575,736],
  v0:[0,281,206],v1:[140,279,228],v2:[210,300,304],
  t0:[0,248,212],t1:[146,256,250],d0:[0,150,270],d1:[136,165,300],p0:[0,108,430],p1:[150,140,440],q0:[0,150,610],q1:[150,185,610],o1:[256,250,470],o2:[250,268,620],y0:[0,290,786],y1:[136,300,752]};
 const sides=['a1 a2 a3 w1','a3 a4 a5 a6','w1 a3 a6 a7','w1 a7 w2','a7 e1 w2','a7 e1 e2','e1 e2 e3 r1','w2 e1 r1','w2 w3 r1','w3 w0 r0 r1','r1 r0 e0 e3'];
-const caps=['v0 v1 t1 t0','v1 v2 a1 t1','v0 v1 d1 d0','v1 v2 o1 d1','t0 t1 d1 d0','t1 a1 d1','d1 a1 o1','a1 w1 o1','w1 o2 o1','w1 w2 o2','w2 y1 o2','w2 w3 y1','w3 w0 y0 y1','d0 d1 p1 p0','d1 o1 p1','p0 p1 q1 q0','p1 o1 o2 q1','q0 q1 y1 y0','q1 o2 y1'].filter(f=>!DETAIL||f!=='v0 v1 d1 d0'&&f!=='v1 v2 o1 d1'); // the raised lip covers these two
+const caps=['v0 v1 t1 t0','v1 v2 a1 t1','v0 v1 d1 d0','v1 v2 o1 d1','t0 t1 d1 d0','t1 a1 d1','d1 a1 o1','a1 w1 o1','w1 o2 o1','w1 w2 o2','w2 y1 o2','w2 w3 y1','w3 w0 y0 y1','d0 d1 p1 p0','d1 o1 p1','p0 p1 q1 q0','p1 o1 o2 q1','q0 q1 y1 y0','q1 o2 y1']; // the raised lip covers these two
 // Skin between the face planes and the hairline, and behind the ear.
-const X={...B,J1:[176,765,428],J2:[204,672,490],u2:[116,800,470]},side=shade(DETAIL?.97:.90),under=shade(DETAIL?.92:.80);
-for(const s of [-1,1])for(const f of ['J2 a7 e1','J2 e1 e2 J1','J1 e2 e3 u2'])head.poly(f.split(' ').map(k=>at(s*X[k][0],X[k][1],X[k][2])),/^J1|e2 J1/.test(f)?under:/J2/.test(f)?side:skinTone,{inside:core});
-// The clipped sides thin out towards the nape and grow into the top.
-const fade=q=>{const y=(955-q.y*478)*4,d=(112-q.z*478)*4,edge=mix(330,440,smooth(d,400,770));return HAIR.clone().lerp(FADE,smooth(y,edge,edge+190)).lerp(FADED,smooth(y,600,780))};fade.region='fade';
-for(const s of [-1,1])for(const [list,color] of [[sides,FADE],[caps,HAIR]])for(const f of list)head.poly(f.split(' ').map(k=>at(s*B[k][0],B[k][1],B[k][2])),DETAIL?fade:color,{inside:core});
+const X={...B,a7:[234,497,570],J1:[204,738,452],J2:[236,672,478],u2:[104,768,478]},side=shade(DETAIL?.95:.90),under=shade(DETAIL?.92:.80);
+for(const s of [-1,1])for(const f of ['J2 a7 e1','J2 e1 e2 J1','J1 e2 e3 u2'])head.poly(f.split(' ').map(k=>at(s*X[k][0],X[k][1],X[k][2])),/^J1/.test(f)?under:side,{inside:core,band:30});
+for(const s of [-1,1])for(const [list,color] of [[sides,FADE],[caps,HAIR]])for(const f of list)head.poly(f.split(' ').map(k=>at(s*B[k][0],B[k][1],B[k][2])),color,{inside:core,group:'hair',band:9});
 // Each shard runs from a low tail at the back left to a cut tip at the front right.
-// The smooth level grows three broad, tapered locks along every shard instead of its planes.
-const locks={p:[],uv:[],color:[],idx:[],far:[],n:0};
-const noise=k=>{const q=sin(k*127.1+311.7)*43758.5453;return q-Math.floor(q)};
-function lock(root,mid,end,width,tone){
- const rows=7,cols=6,start=locks.p.length/3,spine=t=>root.clone().multiplyScalar((1-t)**2).addScaledVector(mid,2*t*(1-t)).addScaledVector(end,t*t);
- for(let j=0;j<=rows;j++){
-  const t=j/rows,c=spine(t),dir=spine(Math.min(1,t+.05)).sub(spine(max(0,t-.05))).normalize();
-  const wide=dir.clone().cross(c.clone().sub(core).normalize()).normalize(),out=wide.clone().cross(dir).normalize();
-  const w=width*(t<.3?.35+t*2.17:(1-t)/.7)+.0003,h=w*.62;
-  for(let i=0;i<=cols;i++){ // a sharp ridge on top, flatter below
-   const a=-i*tau/cols+PI/2,q=c.clone().addScaledVector(wide,w*cos(a)).addScaledVector(out,h*Math.sign(sin(a))*abs(sin(a))**1.7);
-   locks.p.push(q.x,q.y-.0115*smooth(q.z,-.12,.03),q.z+.002*smooth(q.z,0,.04));locks.uv.push(i/cols+locks.n*.37,t);
-   const k=tone*mix(.78,1.24,t)*(.86+.14*sin(a));locks.color.push(HAIR.r*k,HAIR.g*k,HAIR.b*k)
-  }
- }
- grid(rows,cols,false,start,locks.idx);
- for(const [j,k] of [[0,3],[3,5],[5,7]])for(let i=0;i<cols;i+=2){const at=(n,m)=>start+n*(cols+1)+m;locks.far.push(at(j,i),at(j,i+2),at(k,i+2),at(j,i),at(k,i+2),at(k,i))}
- locks.n++
-}
 for(const [tail,left,right,ridge,tip,cut] of [
  [[-190,250,420],[-190,262,300],[60,248,232],[-90,168,290],[46,140,172],[64,196,196]],
  [[-90,180,470],[-20,248,236],[170,252,270],[70,130,330],[134,92,226],[156,152,238]],
@@ -1544,28 +1558,13 @@ for(const [tail,left,right,ridge,tip,cut] of [
  [[-262,330,560],[-272,335,500],[-180,262,300],[-250,225,420],[-212,166,300],[-196,214,300]],
  [[-210,250,680],[-240,250,520],[90,150,440],[-90,110,520],[17,56,392],[44,112,384]],
  [[-60,210,730],[-60,150,560],[230,230,520],[80,95,540],[140,66,400],[164,128,396]],
- [[-140,310,790],[-236,280,660],[120,170,620],[-60,130,690],[40,102,574],[70,150,574]],
- [[40,330,800],[-40,190,680],[236,300,680],[110,165,690],[150,140,590],[178,196,590]],
- [[-60,350,800],[-190,320,740],[130,320,756],[-20,205,762],[30,184,706],[50,230,716]],
+ [[-140,312,752],[-236,280,660],[120,170,620],[-60,130,690],[40,102,574],[70,150,574]],
+ [[40,336,756],[-40,190,680],[236,300,680],[110,165,690],[150,140,590],[178,196,590]],
+ [[-60,352,770],[-190,320,740],[130,320,756],[-20,205,762],[30,184,706],[50,230,716]],
 ]){
  const [a,l,r,u,t,b]=[tail,left,right,ridge,tip,cut].map(q=>at(...q)),c=a.clone().add(l).add(r).add(b).multiplyScalar(.25).add(v(0,-.015,0));
- if(DETAIL){
-  const W=l.distanceTo(r);
-  for(const [side,pull,rise] of [[l,.55,.10],[r,.62,.26],[u,0,0]]){
-   const n=locks.n,root=a.clone().lerp(side,pull*.4).lerp(core,.24),end=t.clone().lerp(side,rise).addScaledVector(t.clone().sub(c),.30-rise*.4);
-   lock(root,u.clone().lerp(side,pull*.8).addScaledVector(u.clone().sub(c),.12*(1-pull)),end,W*(pull?.40:.50),mix(.94,1.08,noise(n+31)))
-  }
-  continue
- }
- for(const f of [[a,l,u],[a,u,r],[l,b,t,u],[u,t,r],[r,t,b],[l,r,b]])head.poly(f,HAIR,{inside:c})
-}
-if(DETAIL){
- const strands=texture(canvas(128,32,(c,w,h)=>{
-  c.fillStyle='#f0eded';c.fillRect(0,0,w,h);
-  for(let i=0;i<36;i++){c.fillStyle=noise(i+7)>.5?`rgba(255,255,255,${.15+.4*noise(i)})`:`rgba(70,56,60,${.05+.10*noise(i)})`;c.fillRect(noise(i+200)*w,0,1+2*noise(i+400),h)}
- }));
- strands.wrapS=T.RepeatWrapping;
- put(headAnchor,withFar(geometry(locks.p,locks.idx,locks.uv,locks.color),locks.far),facet({vertexColors:true,map:strands},0,{sheen:.18,gloss:18,shadow:false}),'Hair')
+ b.lerp(t,.6);t.addScaledVector(t.clone().sub(u),.10); // a slim cut tip
+ for(const f of [[a,l,u],[a,u,r],[l,b,t,u],[u,t,r],[r,t,b],[l,r,b]])tuft.poly(f,HAIR,{inside:c,group:'tuft'+tail+tip,band:9})
 }
 // Ears stand clear of the skull: rolled rim, sunken bowl.
 {
@@ -1573,22 +1572,36 @@ if(DETAIL){
  const rim=[[486,520,214],[508,494,250],[545,481,290],[585,486,318],[616,512,330],[631,556,328],[622,600,310],[596,640,284],[560,668,252],[524,676,226],[494,662,212],[480,625,206],[488,585,206],[482,550,208]];
  const mid=[548,578],skin=skinTone,deep=shade(.80);
  for(const s of [-1,1]){
-  const ring=(k,out)=>rim.map(([d,y,x])=>at(s*(mix(236,226+(x-226)*.8,mix(.35,1,k))+out*.8),mix(mid[1],y,k*.92),mix(mid[0],d,k*.92)));
+  const ring=(k,out)=>rim.map(([d,y,x])=>at(s*(mix(246,226+(x-226)*.8,mix(.35,1,k))+out*.8),mix(mid[1],y,k*.92),mix(mid[0],d,k*.92)));
   const outer=ring(1,0),lip=ring(.90,9),inner=ring(.74,2),bowl=ring(.40,-14),floor=ring(.1,-20),back=ring(.93,-15),stem=ring(.62,-95);
   const flip=s>0;
-  head.loft([floor,bowl,inner,lip,outer],(j,i)=>j<1?shade(.78):j<2?deep:skin,{flip:!flip});
-  head.loft([outer,back,stem],skin,{flip:!flip})
+  ears.loft([floor,bowl,inner,lip,outer],(j,i)=>j<1?shade(.78):j<2?deep:skin,{flip:!flip});
+  ears.loft([outer,back,stem],skin,{flip:!flip})
  }
 }
 // Features are painted flat onto the front projection, in sheet coordinates.
+// The sheet's planes, painted as flat tones that meet over a narrow soft edge. The shape is
+// drawn far off the canvas and only its blurred shadow lands on the face (Safari has no filter).
+const plane=(c,points,ink,blur=9)=>{
+ const m=c.getTransform(),far=6000;c.save();
+ c.shadowColor=`rgba(${ink})`;c.shadowBlur=blur*abs(m.d);c.shadowOffsetX=far;c.fillStyle='#000';
+ c.setTransform(m.a,m.b,m.c,m.d,m.e-far,m.f);c.beginPath();for(const q of points)c.lineTo(...q);c.closePath();c.fill();c.restore()
+};
 const faceMap=facePaint((c,{line,soft})=>{
  const warm='176,92,44';
  for(const s of [-1,1]){
   c.save();c.scale(s,1);
-  // Broad planes: eye socket, side of the nose, a light hollow under the cheekbone.
-  soft(66,484,50,26,warm,.10);soft(122,480,92,24,warm,.16);soft(36,590,18,70,warm,.14);
-  soft(200,668,74,110,warm,.20);soft(236,690,86,120,warm,.16);soft(104,566,74,18,'255,222,176',.22);
-  soft(30,664,17,8,'150,74,36',.34);
+  // Side of the cheek under the cheekbone, top of the cheek, temple, socket, side of the nose, chin.
+  plane(c,[[270,560],[206,574],[98,612],[116,700],[74,806],[92,880],[270,880]],'172,88,40,.17');
+  plane(c,[[98,612],[116,700],[74,806],[60,770],[88,712],[52,650],[44,600]],'176,92,44,.07',12);
+  plane(c,[[214,548],[206,574],[98,612],[44,590],[60,556],[130,556]],'255,218,166,.12');
+  plane(c,[[150,220],[144,410],[196,448],[214,548],[270,548],[270,220]],'176,92,44,.17');
+  plane(c,[[14,470],[44,474],[184,452],[196,500],[60,520],[18,520]],'176,92,44,.20');
+  plane(c,[[15,512],[30,520],[44,600],[46,652],[17,640]],'170,86,40,.26',6);
+  plane(c,[[0,652],[17,642],[44,654],[24,668],[0,672]],'140,66,32,.40',6);
+  // Hairline: the corners come down round the forehead.
+  c.fillStyle='#30272a';line([[128,150],[260,150],[260,456],[237,428],[221,380],[208,340],[196,308],[166,288],[128,280]],true);c.fill();c.fillStyle='#54433f';line([[206,322],[260,312],[260,456],[237,428],[221,380],[208,340]],true);c.fill();
+  plane(c,[[0,800],[52,800],[40,846],[0,846]],'255,222,170,.22');
   c.fillStyle='rgba(255,224,178,.34)';line([[0,512],[13,518],[15,636],[0,640]],true);c.fill();
   // Eye: long and level, under a heavy lid.
   const eye=()=>line([[60,536],[72,504,98,498],[136,493,172,511],[156,531,134,539],[98,546,60,536]],true);
@@ -1610,7 +1623,10 @@ const faceMap=facePaint((c,{line,soft})=>{
  c.strokeStyle='#8a452f';c.lineWidth=4;line([[-76,735],[-40,743,0,743],[40,743,76,735]]);c.stroke();
  soft(0,781,40,12,warm,.20)
 });
-put(headAnchor,kit.join([...skin,head]),facet({vertexColors:true,map:faceMap,side:T.DoubleSide},0,kit.FACESKIN),'Head');
+put(headAnchor,kit.join([...skin,ears]),facet({vertexColors:true,map:faceMap,side:T.DoubleSide},0,LOOK),'Head');
+put(headAnchor,head.build(),facet({vertexColors:true,side:T.DoubleSide},0,LOOK),'Sides');
+put(headAnchor,tuft.build(),facet({vertexColors:true,side:T.DoubleSide},0,{sheen:.10,gloss:14,shadow:false}),'Hair');
+
 
 // ---- kit -------------------------------------------------------------------------
 const print=shirtArt((c,back)=>{
