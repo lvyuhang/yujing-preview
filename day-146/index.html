@@ -6580,14 +6580,17 @@ function shotLens(f,dt){
  }
  // Carry the original heading across an early return. Only the dolly
  // coasts on, so the next stroke can start tracking immediately.
- let push=0;
+ let push=0,turn=0;
  if(l.glide){
-  const {age,lift,distance,strength}=l.glide;
+  const {age,lift,distance,strength,lane}=l.glide;
   const u=unit(age/lift);
   const rise=ease(u)+distance*(1-u)**2;
   const coast=.08*ease((age-.046)/.064);
   const release=unit((age-.095)/.245);
   push=strength*(rise+coast)*(1-ease(release));
+  // Keep straight smashes on their original track. On a diagonal, steer
+  // into the actual flight line and finish turning just before the crest.
+  turn=Math.sign(lane)*ease((abs(lane)-.035)/.175)*(.48+.52*ease(age/.082));
   if(release===1)l.glide=null
  }
  const load=max(coil,beat),gain=paired?.76:1;
@@ -6620,14 +6623,17 @@ function shotLens(f,dt){
  // Move along the outgoing lane. Keep the perspective expansion visible
  // instead of cancelling the forward travel by widening the lens.
  const advance=(steady?3.32:2.96)*rush;
- cam.position.x+=advance*(l.glide?.lane??0)*.46;
+ cam.position.x+=advance*((l.glide?.lane??0)*.46+.12*turn);
  cam.position.y-=advance*.63;
  cam.position.z-=advance;
  cam.updateMatrixWorld(true);
  scale-=courtScale*.058*rush;
  setFrame(scale);
  const p=l.center.set(focusX,1.1,1.5).project(cam),m=cam.projectionMatrix.elements;
- m[8]+=p.x-refX-((steady?.108*w*l.pan:0)+.044*rush*(l.glide?.side??0))/aspect;
+ // Let the framing travel with the shuttle instead of re-centering
+ // the net over the whole sideways move.
+ const pan=(steady?.108*w*l.pan:0)+rush*(.044*(l.glide?.side??0)-.16*turn);
+ m[8]+=p.x-refX-pan/aspect;
  m[9]+=p.y-refY+(steady?.035*c-.062*t+.011*punch:0)-.028*rush;
  // Protect the last step, the far team and the cork. The thumb buttons
  // never move. Aim, shuttle, decals and world-space sparks use this lens.
