@@ -1275,6 +1275,46 @@ h2.back{left:48px}
  #stage #filmHUD .filmModes button{padding:0 clamp(5px,calc(var(--gw)*.015),12px)}
 }
 </style>
+<style>/* Preserve the serve buttons for the player serving. During reception
+   and the service animation, use the same thumb anchors as a live rally. */
+@media (pointer:coarse){
+ #stage#stage.mobile:is([data-phase=serve],[data-phase=ready].auto-service,[data-phase=ready].receiving) #phonePads{
+  & #attack,& #control{
+   width:calc(var(--key)*1.09);height:calc(var(--key)*1.09);
+   right:var(--edgeR);bottom:calc(var(--bottom) + 5px + var(--key)*.61);
+   font-size:clamp(14px,calc(var(--key)*.23),21px);line-height:1.05;
+  }
+  & #control{width:var(--key);height:var(--key);right:calc(var(--edgeR) + var(--key)*1.18);bottom:calc(var(--bottom) + 5px)}
+  & .hitPad span{font-size:inherit}
+  & .hitPad svg{display:block;order:-1;height:18%;width:43%;pointer-events:none}
+ }
+ #stage#stage#stage#stage.mobile #phonePads .hitPad{
+  opacity:1;transition:box-shadow 75ms;
+ }
+ #stage#stage#stage#stage.mobile #phonePads .hitPad.pressed{
+  scale:1;outline:2px solid white;outline-offset:-2px;
+  box-shadow:0 0 0 3px #061625ba,0 0 0 5px var(--tint),0 3px 9px #03132147
+ }
+ #stage#stage#stage#stage.mobile #phonePads .hitPad.release-now{outline-color:var(--gold)}
+ #stage#stage#stage#stage.mobile #phonePads .hitPad.reserved:not(.pressed){
+  outline:2px solid var(--tint);outline-offset:1px;
+  & svg,& small{display:none}
+  & span:before{content:"已预选";display:block;color:var(--tint);font-size:11px;line-height:1.4}
+ }
+ #stage#stage#stage#stage.mobile #duoStatus{
+  max-width:none;width:max-content;white-space:nowrap;
+  & #pairCall{font-size:clamp(13px,calc(var(--gw)*.019),16px)}
+ }
+ #stage#stage.mobile #pairSwitch{min-height:40px;min-width:72px}
+ #stage#stage.mobile #duoPause{
+  padding:max(10px,var(--t)) max(12px,var(--r)) max(10px,var(--b)) max(12px,var(--l));
+  &>div{max-width:100%;max-height:calc(var(--gh) - max(10px,var(--t)) - max(10px,var(--b)))}
+  & footer button{min-height:42px}
+  & .pair-hints{min-height:32px}
+ }
+ #stage.mobile:has(#duoPause:not([hidden])) #trialTag{display:none}
+}
+</style>
 <main id="stage">
 <div id="shade"></div><canvas id="fx"></canvas>
 <div class="hud" id="board">
@@ -4095,7 +4135,7 @@ mountCourt(renderer.domElement);world.add(cam);
 let aspect,fovScale,frameWidth;
 function fit(){
  layoutGame();aspect=viewW/viewH;cam.aspect=aspect;// Reserve separate thumb lanes. Narrow windows need a little more headroom.
- frameWidth=touchUI?clamp(.40/(aspect-.76),.352,.59):clamp(.75/(aspect-.63),.78,1.08);
+ frameWidth=touchUI?clamp(.40/(aspect-.76),.352,.59)/1.055:clamp(.75/(aspect-.63),.78,1.08);
  cam.fov=2*Math.atan(max(frameWidth/2,(touchUI?.27:.50)/aspect))*180/pi;
  fovScale=2*Math.tan(cam.fov*pi/360);
  cam.updateProjectionMatrix();sizeScene()
@@ -5050,7 +5090,8 @@ function resumePad(){
  if(!w||w.spent||!activeShot()||shot.netFault||shot.left||!shot.recommended)return;
  if(!w.dragged&&holdClock()-w.since<.16){
   if(!w.buffered)return;
-  a.origin=shot.recommended[a.mode].clone();a.cursor=a.origin.clone()
+  // Keep the original tap target only for a short, stationary release.
+  a.bufferTap=w.since
  }
  waitingAim=null;
  if(shot.queued){shot.queued=null;shot.retarget=true}
@@ -5062,13 +5103,17 @@ function autoPad(){
  const a=strokeTouch;
  if(a.id===null||a.id<0||a.direct||a.last?.pointerType!=='touch'||training)return endAim(true);
  const saved={...a},point=phoneAim.clone(),last=a.last;
+ a.bufferTap=null;
  endAim(true);
  if(state!=='live'||paused||!last)return;
  // Auto contact consumes this intent only once. The same finger can
  // fine-tune the pending target, or drag again to arm the next return.
- Object.assign(a,saved,{feed:null,choice:null,cursor:point.clone()});
+ Object.assign(a,saved,{feed:null,choice:null,bufferTap:null});
  phoneAim=point;
- waitingAim={last,at:screenPoint(last),spent:true,since:holdClock()};
+ // A drag back into the dead zone during the wind-up still edits this
+ // stroke. Keep it spent so a stationary finger cannot fire the next one.
+ const at=screenPoint(last),dragged=Math.hypot(at.x-a.from.x,at.y-a.from.y)>3;
+ waitingAim={last,at,dragged,spent:true,since:holdClock()};
  a.button.classList.add('pressed')
 }
 // A deliberate drag released early is good for one incoming shuttle only.
@@ -5146,6 +5191,13 @@ function endAim(commit){
  const a=strokeTouch;
  if(a.id===null)return;
  const down=heldFor(),lag=a.feed&&down<.16?down*feedClock(a.feed):0;
+ if(commit&&a.bufferTap!=null&&a.feed&&holdClock()-a.bufferTap<.16){
+  const p=screenPoint(a.last);
+  if(Math.hypot(p.x-a.from.x,p.y-a.from.y)<=3){
+   phoneAim=a.feed.recommended[a.mode].clone();
+   a.choice=phoneChoice(a.feed,a.mode,phoneAim)
+  }
+ }
  const charge=releasedCharge(),auto=down>=.16&&!!a.feed&&holdExpired(a.feed);
  letGo();
  const {mode,feed,direct,choice,button}=a,point=phoneAim;
@@ -5169,7 +5221,7 @@ function endAim(commit){
  }
 }
 function beginAim(e,mode,direct){
- if(strokeTouch.id===null&&!paused)padPick=null;
+ if(strokeTouch.id===null&&!paused){padPick=null;strokeTouch.bufferTap=null}
  if(!direct&&e.pointerType==='touch'&&!paused&&!training&&strokeTouch.id===null&&
     (typeof duo==='undefined'||!duo.watch)&&['ready','serve','live'].includes(state)&&!ownService()&&!activeShot()){
   return parkAim(e,mode)
@@ -5198,7 +5250,7 @@ function phonePhase(s){
  stage.dataset.phase=s;
  if(!touchUI)return;
  stage.classList.toggle('receiving',!!server);
- const serving=s==='ready'&&duoHumanServe();
+ const serving=s==='ready'&&!duo.watch&&duo.serve?.server===0;
  $('attack').firstElementChild.textContent=serving?'正手\n发高远球':'进攻';
  $('control').firstElementChild.textContent=serving?'反手\n发小球':'控球';
  if(s==='point'||s==='ready'||s==='end')padPick=null;
@@ -7166,10 +7218,17 @@ function showAimSpots(dt){
   const color=held&&ownService()&&!training&&serveFault(target)||zone.risky?0xff6249:i?0xffc178:0x72ffdf;
   for(const mesh of [rim,dot,fill])mesh.material.color.setHex(color);
   rim.scale.setScalar(zone.size);fill.scale.setScalar(zone.size);
-  spot.position.set(target.x,.006,zone.z);spot.visible=true
+  spot.position.set(target.x,.006,held&&!training&&strokeTouch.id>=0&&strokeTouch.last?.pointerType==='touch'&&!strokeTouch.direct?target.z:zone.z);spot.visible=true
  }
 }
+let markedPad=null;
 function drawAim(scale,dt){
+ const selected=padPick?.mode??(activeShot()?shot.queued?.mode:null);
+ if(selected!==markedPad){
+  if(markedPad!=null)$(markedPad?'attack':'control').classList.remove('reserved');
+  if(selected!=null)$(selected?'attack':'control').classList.add('reserved');
+  markedPad=selected
+ }
  if(!waitingAim&&state!=='ready'&&!activeShot())return;
  if(touchUI&&strokeTouch.id===null)return;
  if(!waitingAim&&server&&(state==='ready'||state==='serve'))return;
@@ -7201,7 +7260,29 @@ function drawAim(scale,dt){
   c=a.mode?'#ffd19a':'#99ffeb';
   ctx.font='bold 13px system-ui,sans-serif';ctx.textAlign='center';
   const width=ctx.measureText(label).width+14;
-  const cork=activeShot()?project(bird.position):null;
+  if(waitingAim){
+   // Short brackets outside the existing floor marker, never over the shuttle.
+   const spot=aimSpots[a.mode].spot;
+   if(spot.visible){
+    const mark=project(spot.position),ball=project(bird.position);
+    if(Math.hypot(mark.x-ball.x,mark.y-ball.y)>29*scale){
+     ctx.translate((mark.x-x)/scale,(mark.y-y)/scale);
+     ctx.strokeStyle=c;ctx.lineWidth=2;ctx.lineCap='round';
+     for(const side of [-1,1]){
+      ctx.beginPath();ctx.moveTo(side*19,-3);ctx.lineTo(side*23,0);ctx.lineTo(side*19,3);ctx.stroke()
+     }
+    }
+   }
+   ctx.restore();return
+  }
+  const cork=state==='live'?project(bird.position):null;
+  const actors=typeof duo==='undefined'?[rival]:duo.players;
+  for(const player of actors){
+   const feet=project(v(player.x,0,player.z)),head=project(v(player.x,2.2,player.z));
+   if(abs(feet.x-x)<(width*.5+24)*scale&&y-33*scale<feet.y&&y-13*scale>head.y){
+    ctx.restore();return
+   }
+  }
   ctx.globalAlpha=cork?ease((Math.hypot(cork.x-x,cork.y-y+24*scale)-16*scale)/(24*scale)):1;
   ctx.fillStyle='#051c51eb';ctx.fillRect(-width/2,-33,width,20);
   ctx.fillStyle=c;ctx.fillText(label,0,-18)
@@ -7448,12 +7529,16 @@ function shotEffects(f){
  l.flash=weight*force*(f.accelerated?1.12:1)*side*(1-ease(age/length))
 }
 
+function courtOffset(){
+ return touchUI&&steady ? clamp(.058-(frameWidth-.334)*2,0,.058) : 0
+}
+
 function setFrame(scale){
  let m=cam.projectionMatrix;
  m.elements[8]=0;
  m.elements[0]=scale*2/(fovScale*aspect);
  m.elements[5]=scale*2/fovScale;
- m.elements[9]=(2*anchor-1)*(1-scale);
+ m.elements[9]=(2*anchor-1)*(1-scale)+scale*courtOffset();
  cam.projectionMatrixInverse.copy(m).invert()
 }
 function resetCamera(){
@@ -19236,7 +19321,7 @@ function duoRefresh(){
  $('pairScore0').textContent=scores[0];$('pairScore1').textContent=scores[1];
  $('pairInfo').textContent=live?'双打　·　'+rally+' 拍　/　最长 '+max(longest,rally):storyPair?'第 '+storyPair.match.stop+' 站 · 双打 · '+storyPair.venue.points+' 分':(cNight?'夜场':'公园')+'双打　·　15 分一局';
  $('pairMode').textContent=live?Doubles.modeName[duo.formation[0]]+'　·　'+(f.serving?'发球':names[f.strokeKind]):
-  (s.box?'左区':'右区')+' · '+(s.server<2?'我方':'对方')+'发球';
+  (s.box?'左区':'右区')+' · '+(s.server<2?'我方':'对方');
  $('duoStatus').style.setProperty('--call',pairColors[active]);
  $('pairCall').textContent=!live?duoName(s.server)+'发球':f.left?'放出界':f.netFault?'下网':
   (active===1&&!duo.watch?'搭档':duoName(active))+'接球';
@@ -19247,7 +19332,7 @@ function duoRefresh(){
   $('pairCover').textContent='原落点距网 '+abs(f.b.z).toFixed(1)+' 米'
  }
  if(state==='ready')$('pairKeys').textContent=(duoHumanServe()?'空格发球　 ':'')+'WASD 跑位　 J 控球　 K 进攻';
- $('pairSwitch').textContent=active===1?'我来　空格':'让球　空格';
+ $('pairSwitch').textContent=(active===1?'我来':'让球')+(typeof navigator!=='undefined'&&navigator.maxTouchPoints?'':'　空格');
  $('pairSwitch').hidden=!duoMaySwitch(f);
  for(const r of duo.players){
   r.tag.textContent=duoName(r.seat);
@@ -19293,6 +19378,12 @@ function duoInstall(){
   r.mark=floorMark(new T.RingGeometry(.445,.49,56),Number('0x'+color.slice(1)),world)
  }
  $('pairTeams').textContent=[0,1].map(side=>duoTeam(side).map(r=>playerNames[r.styleId]+(r.seat===0&&!duo.watch?'（你）':'')).join(' / ')).join('　对　');
+ if(typeof navigator!=='undefined'&&navigator.maxTouchPoints){
+  const tips=$('duoPause').querySelectorAll('p:not(#pairTeams)');
+  tips[0].textContent='金圈是你，青圈是搭档。左手摇杆跑位，松手自动补位。';
+  tips[1].textContent='右手随时按住控球或进攻，拖动选点。出现交接键时可点「我来」或「让球」。';
+  tips[2].textContent='切换实战和演示会重发当前球，保留比分。';
+ }
  $('pairPlay').onclick=()=>duoMode(false);
  $('pairWatch').onclick=()=>duoMode(true);
  for(const id of ['pairSize','pairLens'])$(id)?.addEventListener('click',()=>duoMenuSound('tap'));
@@ -19315,7 +19406,7 @@ function duoInstall(){
   if(!parkPerf)url.searchParams.set('perf','0');
   location.replace(url)
  };
- $('pairReset').onclick=()=>{if(!storyPair||confirm('重新开局会清除本场比分，确定重开？'))resume(true,false)};
+ $('pairReset').onclick=()=>{if((!storyPair&&!scores.some(Boolean))||confirm('重新开局会清除本场比分，确定重开？'))resume(true,false)};
  $('pause').onclick=()=>openPanel();$('help').onclick=()=>openPanel('双打怎么玩');
  $('control').setAttribute('title','控球 J · 按住可瞄准');$('attack').setAttribute('title','进攻 K · 按住可瞄准');
  function duoMode(watch){
