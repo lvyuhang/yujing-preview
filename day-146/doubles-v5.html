@@ -6125,7 +6125,7 @@ let framing=1,wideFrame=1,courtScale=1;
 // pose for baking, then move the actual 3D camera through the shot. Both
 // background paths share the projective mapping of the court floor.
 const lensRig={
- side:0,press:0,surge:0,lead:0,weight:0,drift:0,attack:null,flash:0,pan:0,
+ press:0,surge:0,weight:0,attack:null,flash:0,
  tracking:v(),displaced:false,glide:null,
  base:new T.Matrix3(),now:new T.Matrix3(),plate:new T.Matrix3(),
  vp:new T.Matrix4(),map:new T.Matrix3(),px:new T.Matrix3(),uv:new T.Matrix3(),
@@ -6172,18 +6172,24 @@ function cacheFits(x,y,shift){
  return true
 }
 
+// Smooth maximum with zero, so the lens never crops past a framing limit.
+function lensExcess(gap,band){
+ return abs(gap)<band?(gap+band)**2/(4*band):max(0,gap)
+}
+function resetShotLens(){
+ const l=lensRig;
+ l.press=l.surge=l.weight=l.flash=l.flow.z=0;
+ l.attack=l.glide=null
+}
 function shotLens(f,dt){
  const l=lensRig,paired=typeof duo!=='undefined';
- l.flow.z=0;
  const locked=quietFX||steady===2||!touchUI;
  const live=state==='live'&&f,rate=feedClock(f);
  const seconds=min(.07,dt/rate);
  const recoil=state==='point'||state==='end';
- if(locked||!live&&!recoil){
-  l.press=l.surge=l.side=l.lead=l.pan=l.drift=l.weight=l.flash=0;
-  l.attack=l.glide=null;return
- }
- let coil=0,lead=0,side=0,travel=0,beat=0,hit=0,press=0;
+ if(locked||!live&&!recoil)return resetShotLens();
+ l.flow.z=0;
+ let coil=0,travel=0,beat=0,hit=0,press=0;
  if(l.glide)l.glide.age+=seconds;
  if(live&&!f.serving&&!f.fault&&!falling){
   const age=f.elapsed/rate,near=!f.incoming,kind=style(f.strokeKind||f.k);
@@ -6198,11 +6204,6 @@ function shotLens(f,dt){
    const wind=remaining-(pending?max(0,(f.contact-pending.t)/rate):0);
    coil=ease((.51-wind)/.4)*reach*(attack?1:.34);
    if(paired&&!f.human)coil*=.62;
-   lead=f.point.x;
-   // Use the outgoing lane for shoulder choice. The vanishing point
-   // makes a straight sideline return converge towards the centre.
-   const aim=pending?.stroke?.target||f.held?.target||f.queued?.target||f.recommended?.[1];
-   side=(aim?.x??0)<lead*1.42?-.88:.88;
   }
   if(f!==l.attack){
    l.attack=f;
@@ -6225,49 +6226,38 @@ function shotLens(f,dt){
    press=burst*(1-ease((age-.008)/.044));
    travel*=.48;
    if(age<end){
+    // A timed jump gets up to speed sooner, on the same coast and return.
+    const variant=f.smash?.variant;
+    const jump=f.accelerated?(variant==='jump'?1:variant==='single'?.6:0):0;
     // Anchor the launch to the actual shuttle, including the contact hold.
     if(l.glide?.shot!==f)l.glide={
-     shot:f,lift:min(end*.36,f.accelerated?.053:.063),
-     strength:(.22+.78*burst)*unit(end/.145),
-     lane:clamp((f.b.x-f.a.x)/max(.1,f.a.z-f.b.z),-.48,.48),
-     side:f.b.x<f.a.x*1.42?-.88:.88
+     shot:f,lift:min(end*.36,f.accelerated?.053-.014*jump:.063),
+     strength:(.22+.78*burst)*unit(end/.145)*(1+.045*jump)
     };
     l.glide.age=age;
     l.glide.distance=unit(bird.position.distanceTo(f.a)/4.6);
     if(!economy){
-     const peak=min(.034,end*.45);
-     const speed=burst*ease(age/.012)*(1-ease((age-peak)/min(.108,end-peak)));
-     l.flow.set(.5+.024*f.b.x,.662,speed)
+     const peak=min(.034+.012*jump,end*.45);
+     const speed=burst*ease(age/(.012-.004*jump))*(1-ease((age-peak)/min(.108,end-peak)));
+     l.flow.set(.5,.662,speed)
     }
    }
   }
-  if(hit>coil){
-   lead=mix(f.a.x,f.b.x,.42*ease(age/.18));
-   side=near?(f.b.x<f.a.x*1.42?-.88:.88):clamp(f.a.x*.3,-.72,.72)
-  }
  }
- // Carry the original heading across an early return. Only the dolly
- // coasts on, so the next stroke can start tracking immediately.
- let push=0,turn=0;
+ // Finish the forward glide even when the opponent intercepts early.
+ let push=0;
  if(l.glide){
-  const {age,lift,distance,strength,lane}=l.glide;
+  const {age,lift,distance,strength}=l.glide;
   const u=unit(age/lift);
   const rise=ease(u)+distance*(1-u)**2;
   const coast=.08*ease((age-.046)/.064);
   const release=unit((age-.095)/.245);
   push=strength*(rise+coast)*(1-ease(release));
-  // Keep straight smashes on their original track. On a diagonal, steer
-  // into the actual flight line and finish turning just before the crest.
-  turn=Math.sign(lane)*ease((abs(lane)-.035)/.175)*(.48+.52*ease(age/.082));
   if(release===1)l.glide=null
  }
  const load=max(coil,beat),gain=paired?.76:1;
  l.press=damp(l.press,load,load>l.press?(beat?41:12):27,seconds);
  l.surge=damp(l.surge,travel,travel>l.surge?45:19,seconds);
- l.pan=damp(l.pan,travel*side,travel>abs(l.pan)?42:19,seconds);
- l.side=damp(l.side,side*max(load,hit*.70),12,seconds);
- l.lead=damp(l.lead,lead*max(load,hit),11,seconds);
- l.drift=damp(l.drift,live?me.x*(paired?.24:.45):0,5,seconds);
  l.flash=hit;
  const w=unit((courtScale-wideFrame)/.24)*gain;
  const c=l.press*w,t=l.surge*w;
@@ -6275,48 +6265,45 @@ function shotLens(f,dt){
  if(!w||steady&&!backCtx)return;
  // Follow mode starts at the baked camera. Immersive mode starts at a
  // moving player camera. Preserve that track separately from this dolly.
- const focusX=steady?w*l.lead*.25:0;
  let scale=courtScale*(steady?1+.135*c-.10*t+.023*punch:1+.11*c-.044*t+.024*punch);
- let ceiling=.90;
+ const ceiling=.90;
  if(!steady){
+  // Fit the far end during the wind-up as well as the glide. Adopting the
+  // already zoomed projection as the ceiling can put the rival off screen.
   setFrame(scale);
-  if(!rush)return;
-  // Keep the existing headroom on the first and last fraction of a frame.
-  ceiling=max(ceiling,l.far.set(0,2.05,-6.6).project(cam).y);
-  l.tracking.copy(cam.position);l.displaced=true
+  if(rush){l.tracking.copy(cam.position);l.displaced=true}
  }
- const ref=l.center.set(focusX,1.1,1.5).project(cam);
- const refX=ref.x-focusX*.116,refY=ref.y;
- if(steady)cam.position.set(w*(l.side*1.34+l.drift*.32),7.85-.48*c-.56*t,20.8-1.38*c-2.23*t);
- // Move along the outgoing lane. Keep the perspective expansion visible
- // instead of cancelling the forward travel by widening the lens.
+ // Keep the optical axis on the centre line. Only adjust vertical
+ // framing as the camera moves in and out.
+ const refY=l.center.set(0,1.1,1.5).project(cam).y;
+ if(steady)cam.position.set(0,7.85-.48*c-.56*t,20.8-1.38*c-2.23*t);
  const advance=(steady?3.32:2.96)*rush;
- cam.position.x+=advance*((l.glide?.lane??0)*.46+.12*turn);
  cam.position.y-=advance*.63;
  cam.position.z-=advance;
  cam.updateMatrixWorld(true);
  scale-=courtScale*.058*rush;
  setFrame(scale);
- const p=l.center.set(focusX,1.1,1.5).project(cam),m=cam.projectionMatrix.elements;
- // Let the framing travel with the shuttle instead of re-centering
- // the net over the whole sideways move.
- const pan=(steady?.108*w*l.pan:0)+rush*(.044*(l.glide?.side??0)-.16*turn);
- m[8]+=p.x-refX-pan/aspect;
+ const p=l.center.set(0,1.1,1.5).project(cam),m=cam.projectionMatrix.elements;
  m[9]+=p.y-refY+(steady?.035*c-.062*t+.011*punch:0)-.028*rush;
  // Protect the last step, the far team and the cork. The thumb buttons
  // never move. Aim, shuttle, decals and world-space sparks use this lens.
  const floor=l.near.set(me.x,0,me.z+.23).project(cam);
- const back=l.far.set(0,2.05,-6.6).project(cam);
+ const back=l.far.set(0,2.05,steady?-6.6:min(-6.6,rival.z)).project(cam);
  let low=floor.y;
  if(paired)low=min(low,l.near.set(duo.players[1].x,0,duo.players[1].z+.21).project(cam).y);
  const top=max(back.y,live?l.near.copy(bird.position).project(cam).y:0);
  // If both ends touch the margins, a shift alone cannot keep both in view.
  const room=ceiling+.89;
  // Ease into the framing limit without ever exceeding it.
- const gap=top-low-room,band=.16*rush;
- const over=abs(gap)<band?(gap+band)**2/(4*band):max(0,gap);
- const fit=room/(room+over);
- if(fit<1){m[0]*=fit;m[5]*=fit;m[8]*=fit;m[9]*=fit;scale*=fit}
+ const over=lensExcess(top-low-room,.16*rush);
+ let fit=room/(room+over);
+ if(steady&&rush){
+  // The baselines are symmetric, so one corner bounds both sides.
+  const edge=l.near.set(3.05,0,6.7).project(cam).x*fit;
+  const spill=min(.15*rush,lensExcess(edge-.98,.055*rush));
+  fit*=.98/(.98+spill)
+ }
+ if(fit<1){m[0]*=fit;m[5]*=fit;m[9]*=fit;scale*=fit}
  m[9]+=max(top*fit-ceiling,min(0,low*fit+.89));
  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
  courtScale=scale;
@@ -6372,11 +6359,11 @@ function courtView(dt){
  if(steady)resetCamera();
  chooseCourt(steady&&touchUI);
  if(!steady){
-  let x=me.x*.32,z=(touchUI?20.48:12.62)+max(0,me.z-4.45)*.34;
-  cam.position.x=damp(cam.position.x,x,4.5,dt);cam.position.y=damp(cam.position.y,touchUI?7.77:5.08,4.5,dt);cam.position.z=damp(cam.position.z,z,5.5,dt);
+  const z=(touchUI?20.48:12.62)+max(0,me.z-4.45)*.34;
+  cam.position.x=0;cam.position.y=damp(cam.position.y,touchUI?7.77:5.08,4.5,dt);cam.position.z=damp(cam.position.z,z,5.5,dt);
   let floorPitch=Math.atan2(cam.position.y,cam.position.z-7.5)-Math.atan(fovScale*.445);
   let pitch=max(floorPitch,(touchUI?.367:.421)+min(.038,max(0,me.z-4.6)*.019));
-  cam.rotation.set(-pitch,Math.atan2(cam.position.x,cam.position.z+2),0,'YXZ');
+  cam.rotation.set(-pitch,0,0,'YXZ');
   cam.updateMatrixWorld(true)
  }
  frameCourt(f,dt);
