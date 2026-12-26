@@ -3967,6 +3967,19 @@ const storyTrial=(()=>{
     try{kit=JSON.parse(live.getItem(k))}catch{}
     return JSON.stringify({player:kit?.player??1,racket:kit?.racket??0,picked:true})
    }
+   // The trial inherits controls, never mode, difficulty, roster or progress.
+   if(k===base+'super10.settings.v1'){
+    let prefs;
+    try{prefs=JSON.parse(live.getItem(k))}catch{}
+    return JSON.stringify({
+     motion:[0,1,2].includes(prefs?.motion)?prefs.motion:1,
+     movementMode:prefs?.movementMode===0?0:1
+    })
+   }
+   // Doubles uses its own two-position camera switch.
+   if(k==='yujing.unified146.pair.camera.fixed'){
+    try{return live.getItem(k)==='yes'?'yes':'no'}catch{return null}
+   }
    if(['super10.pounds','super10.sound','super10.music','super10.ambience'].some(name=>k===base+name)){
     try{return live.getItem(k)}catch{}
    }
@@ -6247,7 +6260,7 @@ function rallyFlight(f,hitter,watch=false){
  const w=f.air;
  if(!w)return;
  const kind=style(f.k),assist=f.incoming&&!watch;
- const level=training?0:difficulty,charge=unit(f.g?.charge??effort.plain);
+ const level=training?0:storyAI.tempo,charge=unit(f.g?.charge??effort.plain);
  const drive=f.g?.drive??1,power=sqrt(ability(hitter).power);
  f.originalContact=f.contact;
  const clock=feedClock(f);
@@ -7071,7 +7084,7 @@ function drawAim(scale,dt){
 // Slow the shuttle independently of footsteps, swing preparation and release.
 function feedClock(f){
  if(!f?.incoming||state!=='live'||f.close||duo.watch)return 1;
- const pace=training?.69:[.74,.88,1][difficulty];
+ const pace=training?.69:[.74,.88,1][storyAI.tempo];
  return mix(touchUI?pace*.94:pace,1,ease(((f.originalContact??f.contact)-.65)/1.05))
 }
 function softenReturn(f){
@@ -7080,7 +7093,7 @@ function softenReturn(f){
  // A stronger opponent leaves less time for the same smash or drive.
  const {power}=ability(duo.players[f.by]),kind=style(f.k);
  const minimum={s:.82/power,j:1.06/sqrt(power),k:1.72,l:1.23,n:.92}[kind];
- const slow=(training?1.08:[1.12,1,.88][difficulty])*pace.feed;
+ const slow=(training?1.08:[1.12,1,.88][storyAI.tempo])*pace.feed;
  const original=f.contact;
  // A serve is slow already. Do not apply the full return-assist slowdown to it.
  const extra=f.serving?max(original*.08,(f.k==='k'?1.38:.74)*slow*feedClock(f)-original):
@@ -8705,6 +8718,9 @@ const storyAI=(()=>{
   return choice
  }
  return {set,get stop(){return station},get level(){return grade},
+  // AI decisions use the live score-adjusted difficulty. Match time and
+  // support runs keep at least C standard, even four points behind.
+  get tempo(){return station&&!training?Math.max(1,grade,difficulty):difficulty},
   get penalty(){return .62-.49*pressure},
   get split(){return station?1.11+.34*pressure**2:1},
   receive,window,chase,start,cover,reply,load,reaction,pairRun,pairCover,pairReply}
@@ -9381,7 +9397,7 @@ function takeAir(f,contactAt){
 // An incoming stroke at the net keeps its real pace. A player who is still far
 // away meets it later and lower, as anyone would, instead of the shuttle waiting.
 function closeAir(f){
- const w=f.air,scale=w.rate*(['n','l'].includes(style(f.k))?air.close:air.closeFast)[difficulty]*(training?1.15:1);
+ const w=f.air,scale=w.rate*(['n','l'].includes(style(f.k))?air.close:air.closeFast)[storyAI.tempo]*(training?1.15:1);
  w.rate/=scale;f.contact*=scale;f.netTime*=scale;f.duration*=scale;
  f.originalContact=f.contact;
  f.point=path(f,f.contact)
@@ -9402,7 +9418,7 @@ function meetInReach(f){
 function dropAir(f){
  const original=f.contact;
  f.originalContact=original;
- easeAir(f,max(original,air.drop[difficulty]*(training?1.15:1)*feedClock(f)));
+ easeAir(f,max(original,air.drop[storyAI.tempo]*(training?1.15:1)*feedClock(f)));
  f.point=path(f,f.contact)
 }
 // Slow an incoming flight so that contact falls at the given time.
@@ -9965,7 +9981,7 @@ function trajectory(from,to,kind,incoming,quality,serving=false,g=null,lowFeed=f
  let lift=min(cap,max(minLift,({s:.19,j:.45,k:3.72,l:.46,n:.17}[k]+(1-quality)*.19)/peak));
  let distance=a.distanceTo(b),duration={s:.53,j:.77,k:1.5,l:.97,n:.79}[k]*clamp(.61+distance*.043,.72,1.18);
  duration=max(duration,.43+sqrt(lift*peak)*.42);
- duration*=incoming?[1.19,1.08,1][difficulty]:1.19-.27*quality;
+ duration*=incoming?[1.19,1.08,1][storyAI.tempo]:1.19-.27*quality;
  if(g){
   duration*=mix(1.29,.76,g.power)*(incoming&&!g.variant?1:{c:1.06,b:1.13,v:.98,u:1.07,t:.91,h:1.05}[kind]||1);
   if(g.scoop)duration*=1.12;
@@ -9982,7 +9998,7 @@ function trajectory(from,to,kind,incoming,quality,serving=false,g=null,lowFeed=f
   duration=clamp(distance/(kind==='a'?12.6:14.2),.42,.92)*(1.16-.16*quality)/(incoming?1:sqrt(ability(duoEffort(0)).power));
  }
  // Runs take longer at honest speeds. The shuttle leaves room for them.
- if(!incoming&&!serving&&!training)duration*=pace.air[difficulty];
+ if(!incoming&&!serving&&!training)duration*=pace.air[storyAI.stop?1:difficulty];
  if(!smash&&g?.drive)duration/=mix(1,g.drive,k==='j'?1:.5);
  let curve=({b:.20,v:-.085,c:.11,n:.035,x:.084,a:.035}[kind]||0)*Math.sign(b.x-a.x||1);
 
@@ -9991,7 +10007,7 @@ function trajectory(from,to,kind,incoming,quality,serving=false,g=null,lowFeed=f
  if(smash){
   smashFlight(f,g.variant,netU);
   if(incoming){
-   const pace=[1.22,1.10,1][difficulty];
+   const pace=[1.22,1.10,1][storyAI.tempo];
    f.duration*=pace;f.netTime*=pace;f.smash.speed/=pace;
   }
   duration=f.duration
@@ -18308,7 +18324,7 @@ function duoCandidates(f){
  const side=f.incoming?0:1,team=duoTeam(side),samples=[];
  for(const r of team){
   const body=ability(r),fatigue=unit(1-energy[r.seat]/effort.tired);
-  r.topSpeed=(r===me&&!duo.watch?pace.sprint:pace.rival[difficulty])*body.speed*(1-.12*fatigue);
+  r.topSpeed=(r===me&&!duo.watch?pace.sprint:pace.rival[storyAI.tempo])*body.speed*(1-.12*fatigue);
   r.push=pace.push*body.burst*(1-.24*fatigue)
  }
  if(storyAI.stop&&!f.incoming&&!duo.watch)storyAI.pairRun(team);
@@ -18794,7 +18810,7 @@ function duoMove(r,f,dt){
   boost=max(0,boost-real);recharge=max(0,recharge-real);
   stepLabel=onBall?'run':'return'
  }
- let target=r.goal,top=pace.rivalBack[difficulty]*ability(r).speed;
+ let target=r.goal,top=pace.rivalBack[storyAI.tempo]*ability(r).speed;
  let push=pace.push;
  if(onBall){
   if(f.elapsed<(f.preparation ? duoFirstStep : f.go))top=0;
