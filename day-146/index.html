@@ -18012,12 +18012,12 @@ const campusFilm=(()=>{
  const buttons=[...hud.querySelectorAll('[data-view]')],perf=parkPerf;
  const lens=new T.PerspectiveCamera(43,1,.04,80);
  let glint=null,venue=null,loadingWorld=null,session=false,page='',valid=false,failed=false,rig=null,record=null,done=null;
- let last=null,hits=[],pending=null,auto=false,arm=false,previousPhase='',lastVisibility='';
+ let last=null,hits=[],pending=null,previousPhase='',lastVisibility='';
  let open=false,tour=false,wasPaused=false,playing=true,rateIndex=1,view=0,head=0,prevTime=0,angle=0,pitch=0;
  let imageKey='',drag=null,showTime=0,stamp='';
  const rates=[.25,.5,1],dorm=m=>!!dayVenue(m);
  function reset(m){
-  session=dorm(m);last=pending=null;hits=[];auto=session;arm=false;failed=false;previousPhase='';
+  session=dorm(m);last=pending=null;hits=[];failed=false;previousPhase='';
   if(rig){rig.dispose();rig=null;record=done=null}
   updateEntry()
  }
@@ -18034,7 +18034,7 @@ const campusFilm=(()=>{
  function screen(name,m){
   page=name;valid=dorm(m);
   if(!valid||name==='ready'){
-   session=false;last=null;pending=null;arm=false;hits=[];
+   session=false;last=null;pending=null;hits=[];
    if(rig){rig.dispose();rig=null;record=done=null}
   }
   updateEntry()
@@ -18075,7 +18075,6 @@ const campusFilm=(()=>{
    const begin=max(from,min(kill.t-1.14,tail-2.95));
    [done,record]=[record,done];last={...pending,begin,tail,kill,shots:shots.filter(h=>h.t>=begin)};
    clearPoint();updateEntry();
-   if(auto&&state==='point'&&!nextGame){arm=true;auto=false}
   }catch(e){
    failed=true;console.error('Replay capture disabled',String(e));entry.hidden=true
   }
@@ -18108,9 +18107,11 @@ const campusFilm=(()=>{
   loading.hidden=true;prevTime=showTime=0;if(perf)parkArt.rates.startFilm();
   imageKey='';stats.hidden=!perf;stats.textContent='';hud.classList.add('loaded');paintControls()
  }
- function start(preview=false){
+ // Saving a point only refreshes the entry. Viewing it always takes a tap.
+ entry.onclick=()=>{
+  const preview=page==='ready';
   if(open||!valid||!preview&&!last)return;
-  open=true;tour=preview;wasPaused=paused;paused=true;arm=false;
+  open=true;tour=preview;wasPaused=paused;paused=true;
   clearKeys();stage.classList.add('filmOn');hud.hidden=false;
   loading.hidden=false;loading.textContent='正在加载 3D 球场…';hud.classList.remove('loaded');
   tag.textContent=tour?(parkArt.id==='park'?'01':'06')+'   /   '+parkArt.name():'精彩回放   /   '+last.score.join('  –  ')+'   ·   '+last.count+' 拍';
@@ -18128,7 +18129,7 @@ const campusFilm=(()=>{
   loadingWorld.then(setup).catch(e=>{
    console.error('Cannot load campus',String(e));if(open)loading.textContent='场景没有加载成功，请返回重试'
   })
- }
+ };
  function exit(){
   if(!open)return;
   open=false;drag=null;hud.hidden=true;stage.classList.remove('filmOn');paused=wasPaused;if(perf)parkArt.afterFilm();
@@ -18138,7 +18139,6 @@ const campusFilm=(()=>{
   else presentPaused();
   updateEntry()
  }
- entry.onclick=()=>start(page==='ready');
  entry.onpointerdown=e=>e.stopPropagation();
  close.onclick=exit;
  function toggle(){
@@ -18286,7 +18286,6 @@ const campusFilm=(()=>{
  renderer.domElement.addEventListener('webglcontextrestored',()=>{imageKey=''});
  window.addEventListener('resize',()=>{imageKey=''});
  function run(now){
-  if(!open&&arm&&!page&&!paused&&state==='point')start(false);
   if(!open)return false;
   if(isHidden()||graphicsLost||!venue||!hud.classList.contains('loaded')){prevTime=0;imageKey='';return true}
   const dt=prevTime?clamp((now-prevTime)*.001,0,.085):0;
@@ -19047,7 +19046,7 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
    <small>${s.when}　/　${s.points} 分一局</small><b>${s.place} ${icon('arrow')}</b>
   </button>`
  }).join('')}</div>
- <p class="dayTips">首分自动回放　·　暂停查看帧率　·　赛前可切换原版</p>`];
+ <p class="dayTips">赛前可切换原版　·　暂停可看精彩回放和帧率</p>`];
 
  screens.league=()=>{
   const n=pick??now(),s=leagueStops[n-1],open=n<=now(),won=done(n),r=saved('stop'+n);
