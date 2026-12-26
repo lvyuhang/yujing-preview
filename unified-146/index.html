@@ -8973,6 +8973,7 @@ const trialOff=new Set((typeof location==='undefined'?'':new URLSearchParams(loc
 const trial={home:!trialOff.has('home'),stride:!trialOff.has('stride'),ground:!trialOff.has('ground')};
 let movementMode=0,route=false,action=null,stepLabel='wait',stepHold=0,heldMoves=new Set();
 function redirectMovement(){
+ limitRallyStep();
  if(!shot?.incoming)return;
  shot.plant=shot.guided=false;
  shot.laneDir=0;
@@ -15353,6 +15354,44 @@ function bindPhone(){
 bindPhone();
 
 ;
+// Only consecutive foreground rally frames may use the extra time. Do not
+// carry a balance across a hit, a replay, a loading screen or a suspension.
+let rallyRunning=false,rallyInputAt=-Infinity;
+function resetRallyClock(){
+ prev=performance.now();
+ rallyRunning=false
+}
+document.addEventListener('visibilitychange',resetRallyClock);
+for(const name of ['blur','focus','pagehide','pageshow'])window.addEventListener(name,resetRallyClock);
+for(const name of ['webglcontextlost','webglcontextrestored'])renderer.domElement.addEventListener(name,resetRallyClock);
+
+// A new command must not apply retroactively to a whole dropped frame.
+// Repeated keys and a held stick still run at the cadence of the shuttle.
+function limitRallyStep(e){if(!e?.repeat)rallyInputAt=performance.now()}
+for(const name of ['keydown','keyup','pointerdown','pointerup','pointercancel'])window.addEventListener(name,limitRallyStep,true);
+
+function rallyStep(now,gap,continuous,dt){
+ if(state!=='live'&&state!=='serve')return dt;
+ rallyRunning=true;
+ if(!continuous||gap<=.066)return dt;
+ // At most 18 original 1/120 steps. Above 250 ms taper back to the
+ // old 66 ms budget so an isolated stall can't trigger a long catch-up.
+ const budget=.15-max(0,gap-.25);
+ // Extend only after the most recent input. The existing sample is the floor.
+ const step=max(dt,min(gap,budget,(now-rallyInputAt)/1000));
+ if(step===dt||!shot||state!=='live')return step;
+ // Never cross a full prompt in one paint. drawBeat's pickup lasts 70 ms
+ // before the release ring. Keep the old 66 ms maximum inside either window.
+ if(shot.held&&holding.feed===shot&&activeShot()){
+  const until=(shot.ideal-shot.elapsed-releaseStart(shot,heldKind(shot)))/feedClock(shot);
+  if(until>0)return min(step,dt+(until>.105?until-.105:until))
+ }else if(!shot.incoming&&shot.canReach&&!preHit&&(typeof duo==='undefined'||!duo.watch)){
+  const until=(shot.contact-shot.elapsed)/feedClock(shot)-preHitWindow;
+  if(until>0)return min(step,dt+until)
+ }
+ return step
+}
+
 let firstPaint=false,prev=performance.now(),idleSince=0;
 // C uses the touch camera, phone meshes and the same recommended landing
 // points as a tap on the native pads, even for a desktop keyboard.
@@ -20891,7 +20930,7 @@ function show(name){
  if(staging)root.dataset.cast=staging.actors.every(a=>theatre.has(a.id))?'ready':'wait';else delete root.dataset.cast;
  if(!name){
   theatre.close();
-  stage.classList.remove('coaching');root.textContent='';lastSample=elapsedSample=samples=0;clearKeys();paused=false;return
+  stage.classList.remove('coaching');root.textContent='';lastSample=elapsedSample=samples=0;clearKeys();resetRallyClock();paused=false;return
  }
  // The players still walk to their places while the break is shown.
  stage.classList.toggle('coaching',name==='coach');
@@ -21636,6 +21675,8 @@ globalThis.gameFlow={get screen(){return screen},get career(){return career},get
 })();
 
 function frame(now){
+ const continuous=rallyRunning;
+ rallyRunning=false;
  if(campusFilm.run(now)){prev=now;requestAnimationFrame(frame);return}
  // Keep a full-rate input loop. Save power only after an idle service setup.
  const resting=touchUI&&state==='ready'&&!server&&!paused&&!isHidden()&&
@@ -21646,18 +21687,19 @@ function frame(now){
   lastSample=elapsedSample=samples=0;
   if(now-prev<(economy?47:31)){requestAnimationFrame(frame);return}
  }
- let dt=clamp((now-prev)/1000,.0001,.066);prev=now;
+ const gap=(now-prev)/1000;
+ let dt=clamp(gap,.0001,.066);prev=now;
  if(!paused&&!isHidden()&&!graphicsLost){
   if(firstPaint&&(parkArt.waiting||cWaiting())){requestAnimationFrame(frame);return}
   tuneResolution(now);
   if(previewFeed&&shot===previewFeed&&!shot.queued&&!pending)dt=0;
   else if(stopTime>0){stopTime-=dt;dt=0}
   else{
-   dt=contactStep(shot,dt);
+   dt=contactStep(shot,rallyStep(now,gap,continuous,dt));
    dt*=feedClock(shot);let elapsed=0;
    while(elapsed<dt){let inc=min(dt-elapsed,1/120);tick(inc);elapsed+=inc;if(stopTime>0||(shot&&shot.elapsed===0))break}
   }
-  render(dt);parkArt.meter(now);presentFrame();
+  render(min(dt,.066));parkArt.meter(now);presentFrame();
   if(!firstPaint&&!graphicsLost&&!renderer.getContext().isContextLost?.()){
    firstPaint=true;courtStartup.complete();requestAnimationFrame(loadPanorama)
   }
