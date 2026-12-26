@@ -1422,6 +1422,11 @@ function openCurtain(info){
 
 #flow[data-screen=arena] .dayIntro,#flow[data-screen=arena] .dayTips{position:absolute;right:48px;top:36px;color:#cfdee7;font-size:15px;font-weight:600}
 #flow[data-screen=arena] .dayTips{top:auto;bottom:24px;left:48px;text-align:center}
+
+ #flow .storyFaces{position:absolute;right:0;top:-8px;display:flex}
+ #flow .storyFaces img{border:1.5px solid #e6f4ff;box-shadow:0 2px 6px #00142d70}
+ #flow .storyFaces img+img{margin-left:-5px}
+ 
 #flow .dayVenues{position:absolute;inset:90px 48px 62px;display:flex;gap:18px}
 #flow .dayVenues button{display:flex;align-items:flex-start;justify-content:flex-end;flex-direction:column;flex:1;gap:6px;padding:20px 22px;text-align:left;border:1px solid #d9f5ff50;border-radius:16px;color:#fff;background:linear-gradient(transparent 30%,#07182be8 96%),var(--photo) 50% 50%/cover;box-shadow:0 8px 28px #00101a38}
 #flow .dayVenues button:active{filter:brightness(1.2)}
@@ -6326,7 +6331,7 @@ function singlePace(f){
  if(!f.air)return false;
  rallyFlight(f,rival);
  if(!f.serving&&!f.netFault&&['j','s'].includes(style(f.k))){
-  const clock=feedClock(f),earliest=(training?.50:[.46,.32,.265][difficulty])*clock;
+  const clock=feedClock(f),earliest=storyAI.window(f,training?.50:[.46,.32,.265][difficulty])*clock;
   returnWindow(f,earliest+.032*clock);
   // Take a very fast attack lower on the same descent.
   if(f.contact<earliest){
@@ -6401,7 +6406,7 @@ function rallyFlight(f,hitter,watch=false){
  const drive=f.g?.drive??1,power=sqrt(ability(hitter).power);
  f.originalContact=f.contact;
  const clock=feedClock(f);
- const receive=assist?(training?.78:[.87,.955,1][level]):1;
+ const receive=storyAI.receive(f,kind,assist,assist?(training?.78:[.87,.955,1][level]):1);
  const flat=kind==='j'||(kind==='s'&&!f.smash);
  // Soft touches travel close to real time. Give power to the start of
  // flat shots instead of speeding up their fall as well.
@@ -8699,6 +8704,168 @@ const directionCodes={KeyW:'up',KeyS:'down',KeyA:'left',KeyD:'right',ArrowUp:'up
 // Court speeds in m/s, shared by both players. Match averages are near 1.2 and
 // anything over 3 counts as hard running, so recovery stays under that line and
 // only a chase goes beyond it.
+// The route supplies the confirmed match. No saved preference, tutorial,
+// one-off exhibition or direct court link activates this coach.
+const storyAI=(()=>{
+ let station=0,grade=0,pressure=0;
+ function set(stop,level){
+  station=Number.isInteger(stop)&&stop>=1&&stop<=10?stop:0;
+  grade=station&&Number.isInteger(level)?Math.max(0,Math.min(2,level)):0;
+  pressure=station?Math.min(1,.12+.067*(station-1)+.14*grade):0
+ }
+ function receive(f,k,assist,standard){
+  if(!station||!assist||f.serving||f.netFault||training||!(k==='j'||k==='s'))return standard;
+  return max(standard,.935+.065*pressure)
+ }
+ function window(f,standard){
+  return station&&!training&&!f.serving?min(standard,.322-.057*pressure):standard
+ }
+ function chase(f,body){
+  // Improve the split step and recovery between shots; retain the original
+  // reach, fatigue, shot clock and final contact constraints.
+  f.go=min(f.go,(f.serving?.074:.063)-.036*pressure+.026*strain);
+  f.speedLimit=max(f.speedLimit,(4.43+.74*pressure)*mix(body.speed,1,.73*pressure)*
+   (1-(.17-.1*pressure)*strain)*(1-.1*weariness(1)))
+ }
+ function start(f,t){
+  if(!station||f.serving||f.netFault||f.out||style(f.k)!=='j'||t<=f.netTime+.045)return t;
+  // Take a passing drive early only when this player has already moved up.
+  if(rival.z< -3.85||strain>.76&&pressure<.68||strain>.52&&pressure<.64)return t;
+  const early=max(t-.042-.085*pressure,f.netTime+.045);
+  const p=path(f,early);
+  return p.y>=1.14&&p.y<1.96&&p.z<-.31?early:t
+ }
+ function cover(f,base){
+  // A deep return gives the defender time to split near centre. Keep the
+  // character's own side and leave the back open when following a drop.
+  const forward=f.smash||style(f.k)==='l'||style(f.k)==='n';
+  const z=forward?-2.66:style(f.k)==='j'?-2.95:-3.32;
+  base[1]=mix(base[1],z,.43+.27*pressure);
+  // The straight-line specialist still leans towards the hitter; recover
+  // across centre before a full clear lands instead of camping on a sideline.
+  base[0]*=1-(style(f.k)==='k'?.69:.32)-.23*pressure;
+  if(style(f.k)==='k')base[0]+=.14*pressure*f.point.x
+ }
+ function reply(f,pick,late){
+  const a=f.point,h=a.y,front=a.z>-2.18;
+  // A balanced defender can turn the pace of a deep smash into an
+  // angled block. If pulled wide or late, just get the shuttle back.
+  if(pressure>.64&&!late&&h>.77&&h<1.44&&me.z>3.65&&!f.serving&&
+     (style(f.k)==='s'||style(f.k)==='j')&&Math.random()<.38+.44*pressure){
+   const side=me.x>.22?-1:me.x<-.22?1:Math.sign(a.x||1);
+   return {k:front?'n':'d',x:side*between(1.95,2.34),z:between(.72,1.19)}
+  }
+  if(late||h<.9){
+   // A stretched pickup can sit up around midcourt. A fast runner who
+   // takes it high can attack the block before the defender recovers.
+   if(!f.serving&&h<1.42&&a.z> -4.5&&Math.random()<.31-.11*pressure)
+    return {k:'h',x:clamp(.77*a.x,-1.8,1.8),z:between(2.78,3.84)};
+   return pick
+  }
+  // Use body positions at the instant the shuttle crosses our racket side.
+  // Neither the stick nor a queued command is available to the decision.
+  const roll=Math.random(),open=me.x>.38?-1:me.x<-.38?1:a.x>0?-1:1;
+  const side=roll<.27?Math.sign(a.x||open):open;
+  const line=side*(1.94+.34*pressure+between(-.21,.16));
+  const body=clamp(me.x+(me.vx||0)*.08,-1.95,1.95);
+  const switchEnd=me.z<2.7;
+  const tired=weariness(1),inPosition=!f.lateSave&&
+    (strain<.86||pressure>.64&&h>=2.18&&a.z> -5.64);
+  const ready=inPosition&&tired<.68;
+  const follow=ready&&pressure>.64&&recentFeeds.length&&rally>2&&['s','j'].includes(style(recentFeeds[0].k));
+  // Follow a short lift before that side recovers. The open lane changes
+  // when a player is already heading back towards the centre.
+  if(ready&&pressure>.37&&!f.serving&&h>=2.04&&a.z> -4.34-.82*pressure&&
+     roll<(follow?.69:.34)+.24*pressure){
+   const reverse=abs(me.vx)>.82?Math.sign(-me.vx):open;
+   return {k:'s',x:roll<.12?body:reverse*(2+.28*pressure),z:max(3.24,-a.z*.94)}
+  }
+  // The front-court player uses angled drives and short blocks rather
+  // than spending the final reserve on an unreachable rear-court jump.
+  if(pressure>.32&&likeness[opponentStyle]===2&&h>1.02){
+   if(h>=2.22&&ready&&roll<.74)return {k:'s',x:line,z:max(3.53,-a.z*.86)};
+   if(h>=1.63&&front&&roll<.85)return {k:'p',x:line,z:2.52};
+   if(h<1.93&&h>1.26&&roll<.67)return {k:'j',x:line,z:3.65};
+   if(me.z>3.24&&roll<.82)return {k:front?'n':'l',x:line,z:1.08};
+   if(me.z<2.88&&roll<.72)return {k:h>1.26&&h<1.86?'t':'k',x:line,z:5.77}
+  }
+  if(h>=2.02&&pressure>.64&&me.z>3.48&&roll<.29)
+   return {k:'l',x:open*2.24,z:.94};
+  if(tired>.68&&h>=2.03&&pressure>.36&&roll<.61)
+   return {k:'l',x:line,z:1.22};
+  if(h>=2.03&&ready){
+   if(roll<.42+.37*pressure||h>2.22&&a.z>-3.3&&roll<.85)
+    return {k:'s',x:roll<.085?body:line,z:max(3.46,-a.z*.81)+between(0,.41)};
+   if(me.z>3.88&&roll<.91)return {k:'l',x:line,z:between(.96,1.75)};
+  }
+  if(front&&h>1.64&&inPosition&&!f.serving&&roll<.47+.38*pressure)
+   return {k:'p',x:line,z:between(2.4,3.48)};
+  if(front&&switchEnd&&h<1.64&&roll<.46+.31*pressure)
+   return {k:h>=1.33?'t':'h',x:line,z:between(5.24,5.98)};
+  if(h>1.19&&h<1.99&&roll<.54+.28*pressure){
+   const x=roll<.12+.10*pressure?body:line;
+   return {k:'j',x,z:between(3.5,4.7)}
+  }
+  if(pressure>.6&&inPosition&&h>=1.48&&h<1.96&&a.z> -3.76&&roll<.93)
+   return {k:'t',x:open*2.14,z:5.42};
+  if(h<1.22&&me.z>3.65&&roll<.67)return {k:front?'n':'d',x:line,z:between(.95,1.62)};
+  return pick
+ }
+ function load(f,g,k,late){
+  if(late||f.lateSave||style(k)!=='j'&&style(k)!=='s')return;
+  const high=f.point.y>1.92;
+  g.charge=mix(g.charge,(high?.56:.38)+.31*pressure,.48+.26*pressure)
+ }
+ function reaction(r,serve){
+  if(!station||r.home||duo.watch||serve)return serve?.07:.085;
+  return .082-.043*pressure
+ }
+ function pairRun(team){
+  for(const r of team){
+   const body=ability(r),wear=unit(1-energy[r.seat]/effort.tired);
+   r.topSpeed=max(r.topSpeed,(4.24+.56*pressure)*body.speed*(1-.12*wear));
+   r.push*=1+.105*pressure
+  }
+ }
+ function pairCover(f){
+  if(!f.incoming){
+   const r=duo.players[f.owner];
+   f.go=reaction(r,f.serving)*feedClock(f)
+  }else if(!f.serving&&duo.formation[1]==='attack'){
+   const r=duo.players[duo.lead[1]];
+   if(r&&r.goal){
+    r.goal.x=clamp(r.goal.x+.16*pressure*f.point.x,-1.55,1.55);
+    r.goal.z=-1.91+.32*pressure
+   }
+  }
+ }
+ function pairReply(r,f,choice){
+  const p=f.point;
+  if(p.y<1.08||energy[r.seat]<.26||f.serving&&f.k==='k')return choice;
+  const roll=Math.random(),front=abs(p.z)<2.4;
+  const [a,b]=duoTeam(0);
+  const seam=clamp((a.x+b.x)*.5,-1.86,1.86);
+  const hip=clamp((a.z<b.z?a.x:b.x)+between(-.28,.28),-2.37,2.37);
+  if(!choice.plant&&front&&p.y>=1.67&&!f.serving&&roll<.32+.49*pressure){
+   const gap=clamp(duoSpace(1,2.8,p),-2.52,2.52);
+   return {k:'p',target:v(roll<.14?hip:roll<.34?seam:gap,.04,between(2.42,3.62)),variant:null}
+  }
+  if(!choice.plant&&p.y>=1.27&&p.y<1.95&&roll<.17+.39*pressure){
+   const x=roll<.13?hip:roll<.26?seam:clamp(duoSpace(1,4.78,p),-2.42,2.42);
+   return {k:abs(p.x-x)>1.86?'a':'j',target:v(x,.04,between(4.12,5.16)),variant:null}
+  }
+  if(!choice.plant&&p.y>2.04&&p.y<2.72&&abs(p.z)<3.34&&roll<.38+.42*pressure)
+   return {k:'s',variant:'s',target:v(clamp(duoSpace(1,3.74,p),-2.51,2.51),.04,3.74)};
+  if((choice.k==='s'||choice.k==='j')&&roll<.24+.26*pressure)
+   choice.target.x=roll<.13?hip:seam;
+  return choice
+ }
+ return {set,get stop(){return station},get level(){return grade},
+  get penalty(){return .62-.49*pressure},
+  get split(){return station?1.11+.34*pressure**2:1},
+  receive,window,chase,start,cover,reply,load,reaction,pairRun,pairCover,pairReply}
+})();
+
 const pace={
  run:3.72,            // manual stick at full push, before the side and rear factors
  sprint:4.5,          // what a long run to a distant shuttle builds up to after the first strides
@@ -10213,18 +10380,19 @@ function launch(f){
   pressure=f.quality<.64?min(6,pressure+1):max(0,pressure-2);
   f.go=reaction+(level?.032:.052)*strain;
   f.speedLimit=training?pace.rival[difficulty]*.95*(1-.30*strain):pace.rival[level]*body.speed*(1-[.26,.18,.15][level]*strain)*(1-.1*weariness(1));
+  if(storyAI.stop)storyAI.chase(f,body);
   // Intercept later and lower when the first overhead contact is out of reach.
   let intercept=f.contact;
   // A flight already too low to play still gives the opponent somewhere to run.
   f.chaseX=f.point.x-(f.point.x<rival.x?-.28:.25);f.chaseZ=min(-.6,f.point.z-.46);
-  for(let t=intercept;t<=f.duration-.048;t+=.013){
+  for(let t=storyAI.start(f,intercept);t<=f.duration-.048;t+=.013){
    let p=path(f,t);if(p.y<.46+strain*.24)break;
    let far=p.x<rival.x?-.28:.25;
    f.chaseX=p.x-far;f.chaseZ=p.z-.46;
    let dist=Math.hypot(f.chaseX-rival.x,f.chaseZ-rival.z);
    let reach=(style(f.k)==='s'?.47:.61)+(level?.085:0)+(1-f.quality)*.15-.15*strain+(abs(p.z)<2.3?.1*(body.touch-1):0);
    if(p.y<1.1)reach=min(reach,.46);
-   if(dist<coverage(t-f.go,f.speedLimit,pace.push*body.burst)+reach){
+   if(dist<coverage(t-f.go,f.speedLimit,pace.push*body.burst*storyAI.split)+reach){
     f.canReach=true;f.point=p;f.contact=t;f.lateSave=t>intercept+.066;break
    }
   }
@@ -10352,7 +10520,7 @@ function chooseReply(f){
   if(k==='s'||k==='j')score-=(k==='s'?2.2:.9)*weariness(1);
   if(plan)score+=plan.taste({k,x,z,p,near:predictZ<3});
   // The opponent does not hunt the far corner every time, so rallies last.
-  if(plan)score-=max(0,space-3)*[.9,1.6,.7][level];
+  if(plan)score-=max(0,space-3)*(storyAI.stop?storyAI.penalty:[.9,1.6,.7][level]);
   if(rally===1&&!forced&&k==='k')score+=.36;
   // Don't make the standard game a sequence of impossible full-court sprints.
   if(!forced&&k!=='k'&&space>5.3)score-=(space-5.3)*(.95-.28*difficulty);
@@ -10362,10 +10530,10 @@ function chooseReply(f){
   });
   score+=balanceD.tactics(k,stretched);if(score>top){top=score;winner={x,z,k}}
  }
- return {...winner,drill,defensive,lane,stretched}
+ return {...(storyAI.stop?storyAI.reply(f,winner,stretched):winner),drill,defensive,lane,stretched}
 }
 function prepareReply(f){
- const body=ability(rival),push=pace.push*body.burst;
+ const body=ability(rival),push=pace.push*body.burst*storyAI.split;
  const dist=Math.hypot(rival.x-f.chaseX,rival.z-f.chaseZ);
  const spare=f.contact-f.go-coverTime(dist,f.speedLimit,push);
  const reply=f.reply=chooseReply({...f,lateSave:f.lateSave||spare<-.065,chaseX:rival.x,chaseZ:rival.z});
@@ -10414,6 +10582,7 @@ function cpuShot(f){
  const g=variant?{variant,power:.82,x:clamp((x-p.x)/3.9,-1,1)}:{power:.547,x:0,y:.5};
  if(!training&&!stretched&&variant==='s'&&snapHeight(p))g.snap=true;
  g.charge=style(k)==='s'?between(.35,1):style(k)==='j'?between(.15,.7):between(.2,.6);
+ if(storyAI.stop)storyAI.load(f,g,k,stretched);
  balanceD.prepare(f,g,k,stretched);g.slip=nets(k,stretched||f.lateSave);g.sit=!g.slip&&sitsUp(k);
  if(g.sit)to.x*=.35;
  let next=training?trajectory(p,to,k,true,quality,false,variant?g:null,defensive):sendAcross(1,p,to,k,quality,g);
@@ -10576,15 +10745,16 @@ function strollPace(d,time,top,push){
  return b
 }
 function runAI(f,dt){
- const body=ability(rival),push=pace.push*body.burst;
+ const body=ability(rival),push=pace.push*body.burst*storyAI.split;
  const level=matchLevel();
- let r=rival,out=!f.incoming,go=out&&f.elapsed>=f.go,returning=!out&&.36-r.follow>max(training?.18:[.14,.09,.065][level],f.smash?.variant==='jump'?16/60:f.smash?.variant==='single'?8/60:0);
+ let r=rival,out=!f.incoming,go=out&&f.elapsed>=f.go,returning=!out&&.36-r.follow>max(storyAI.stop?.067:training?.18:[.14,.09,.065][level],f.smash?.variant==='jump'?16/60:f.smash?.variant==='single'?8/60:0);
  const base=returning&&balanceD.cover(f,rivalPlan()?.wait(f));
+ if(base&&storyAI.stop)storyAI.cover(f,base);
  // After a net shot the opponent stays in for the reply instead of going home.
  if(base&&f.close&&style(f.k)==='n')base[1]=max(base[1],-2.6);
  let x=go?f.chaseX:base?base[0]:returning?(level?clamp(.22*f.point.x,-.5,.5):.1):r.x,z=go?f.chaseZ:base?base[1]:returning?(level?clamp(-2.95-.15*f.point.z,-3.85,-3.1):-3.63):r.z;
  const gap=Math.hypot(x-r.x,z-r.z);
- let top=go?f.speedLimit:pace.rivalBack[training?0:level]*1.15*body.speed;
+ let top=go?f.speedLimit:(storyAI.stop?3.55:pace.rivalBack[training?0:level]*1.15)*body.speed;
  // A shuttle within easy reach is walked down, a distant one takes everything.
  // Decided once per shot, and always early enough to be set for the stroke.
  if(go&&f.canReach){
@@ -17541,7 +17711,7 @@ const leagueStops=[
  },
  {
   id:'sea', when:'18:30', place:'海湾木台', short:'海湾', chapter:'晚霞刚刚好',
-  rival:4, sub:2, level:1, points:11,
+  rival:4, sub:2, level:2, points:11,
   aside:'朋友们在边线外看球。晚霞一点点落进海里。',
   speaker:'', hello:'', won:'', lost:'',
  },
@@ -20305,14 +20475,68 @@ const back=(title,to='home')=>`<button class="back" data-go="${to}">${icon('back
 const button=(label,attr)=>`<button class="go" ${attr}>${label}</button>`;
 const seg=(key,list,value)=>`<div class="seg">${list.map((name,i)=>`<button class="${i===value?'on':''}" data-set="${key}:${i}" aria-pressed="${i===value}">${name}</button>`).join('')}</div>`;
 const pad=([kind,way])=>`<div class="pad ${kind}" style="--way:${way||0}deg"><span>${kind==='c'?'控球':'进攻'}</span>${way===undefined?'':'<i></i>'}</div>`;
-const format=m=>`${pointLimits[m.pointsMode]} 分${m.series?games3:'一局'}`;
+const format=m=>(m.mode==='league'?eventName(m)+' · ':'')+`${pointLimits[m.pointsMode]} 分${m.series?games3:'一局'}`;
 const spot=n=>`${leagueStops[n-1].when}，${leagueStops[n-1].where}`;
 const title=m=>m.demo?spot(m.demo):m.trialBat!=null?'试拍 · '+poundsFor(m.trialBat)+' 磅':m.mode==='tutorial'?'上手教学':training(m)?drills[m.practice]?.[0]||'练习场':m.mode==='quick'?'快速单打':spot(m.stop);
 const training=m=>['practice','daily','tutorial'].includes(m?.mode);
-// One match a stop. ease follows how the last ones went, so that it stays a contest.
+// Only new fixtures use the new schedule. A checkpoint without ids is singles.
+const storyTeams={3:[3,2],5:[6,3],7:[4,5],9:[2,6]};
+function storyLineup(stop,player,rival){
+ const seats=storyTeams[stop];
+ if(!seats)return;
+ const used=new Set([player,rival]);
+ function take(preferred){
+  const id=[preferred,5,1,4,2,6,0,3].find(n=>!used.has(n));
+  used.add(id);return id
+ }
+ return [player,take(seats[0]),rival,take(seats[1])]
+}
+function validPair(r){
+ const m=r?.match,ids=m?.ids,s=leagueStops[m?.stop-1];
+ return !!s&&m.mode==='league'&&storyTeams[m.stop]&&m.series===0&&
+  Array.isArray(ids)&&ids.length===4&&new Set(ids).size===4&&ids.every(i=>Number.isInteger(i)&&i>=0&&i<7)&&
+  ids[0]===r.player&&ids[2]===m.rival&&typeof r.run==='string'&&
+  m.pointsMode===(s.points===7?3:4)&&[0,1,2].includes(m.level)&&
+  Array.isArray(r.boxes)&&r.boxes.length===2&&r.boxes.every((b,i)=>Array.isArray(b)&&b.length===2&&
+    b.includes(2*i)&&b.includes(2*i+1))&&
+  [r.energy,r.hits].every(a=>Array.isArray(a)&&a.length===4&&a.every(Number.isFinite))
+}
+function storyResult(stop,scores){
+ const limit=leagueStops[stop-1].points,cap=limit===7?7:15;
+ return Math.max(...scores)>=limit&&(Math.abs(scores[0]-scores[1])>=2||Math.max(...scores)>=cap)
+}
+
 function leagueMatch(stop=now()){
- const s=leagueStops[stop-1];
- return {mode:'league',stop,rival:hostOf(stop),level:clamp(s.level+(career.ease||0),0,2),pointsMode:lengthOf(s.points),series:0}
+ const s=leagueStops[stop-1],rival=hostOf(stop);
+ return {mode:'league',stop,rival,level:s.level,pointsMode:lengthOf(s.points),series:0,
+  ids:storyLineup(stop,career.player,rival)}
+}
+const eventName=m=>m.ids?'双打':'单打';
+const teamNames=(m,side)=>m.ids.slice(side*2,side*2+2).map(id=>people[id].name).join('、');
+function opponentFaces(m){
+ if(!m.ids)return '';
+ return '<span class="storyFaces">'+face(m.ids[2],32)+face(m.ids[3],32)+'</span>'
+}
+function startPair(){
+ const slot='stop'+match.stop;
+ const r={match,player:career.player,racket:career.racket,run:Date.now().toString(36)+Math.random().toString(36).slice(2),
+  scores:[0,0],games:[0,0],server:0,boxes:[[0,1],[2,3]],energy:[1,1,1,1],hits:[0,0,0,0],stats:blank()};
+ // Commit the handoff before navigation. On failure the old checkpoint is still playable.
+ const next={...career,recent:slot,resume:r,matches:{...career.matches,[slot]:r}};
+ try{preferences.setItem(saveKey,JSON.stringify(next))}
+ catch{edition.storageFailed();alert('无法保存双打进度，请检查浏览器存储空间。');return}
+ enterPair(r)
+}
+function enterPair(r){
+ const n=r.match.stop;
+ if(storyResult(n,r.scores)){
+  stats={...blank(),...r.stats};stats.lit=stats.lit.filter(k=>moveName[k]);
+  scores=r.scores.slice();games=[0,0];longest=stats.longest;perfects=stats.perfects;
+  finish(scores[0]>scores[1]);return
+ }
+ const query=new URLSearchParams({story:n,run:r.run,night:0,hints:'off'});
+ if(!parkPerf)query.set('perf','0');
+ location.replace('doubles-v5.html?'+query)
 }
 function quickMatch(){
  const q=career.quick;if(!others().includes(q.rival))q.rival=others()[0];
@@ -20389,8 +20613,8 @@ const screens={
  ready(){
   const m=match,p=people[career.player],o=people[m.rival],league=m.mode==='league';
   return [live('shade-duel',league?m.stop:0),`${back(title(m),m.demo?'arena':m.mode==='quick'?'quick':returnTo?'home':'league')}
-  <div class="me in" style="--c:${p.color}"><p class="tint">${p.type}型</p><h1 class="title">${p.name}</h1>${returnTo?'':`<button data-go="pick">换球员${icon('next')}</button><button data-go="rackets">换球拍${icon('next')}</button>`}</div>
-  <div class="foe in" style="--c:${o.color}"><p class="tint">${o.type}型</p><h1 class="title">${o.name}</h1><h3>打法</h3><p>${o.habit}</p><h3>破法</h3><p>${o.beat}</p></div>
+  <div class="me in" style="--c:${p.color}"><p class="tint">${p.type}型</p><h1 class="title">${p.name}</h1>${m.ids?'<p>电脑搭档 · '+people[m.ids[1]].name+'</p>':''}${returnTo?'':`<button data-go="pick">换球员${icon('next')}</button><button data-go="rackets">换球拍${icon('next')}</button>`}</div>
+  <div class="foe in" style="--c:${o.color}">${opponentFaces(m)}<p class="tint">${o.type}型</p><h1 class="title">${o.name}</h1>${m.ids?'<p>搭档 · '+people[m.ids[3]].name+'</p>':'<h3>打法</h3>'}<p>${o.habit}</p><h3>破法</h3><p>${m.ids&&m.stop===3&&career.stop===3&&!career.matches?.stop3?'连挡几拍后，左右变线拉开空当。':o.beat}</p></div>
   <div class="foot"><p>${format(m)}${league?`<br><span class="soft">${storyLine(leagueStops[m.stop-1],'hello',career.player)||leagueStops[m.stop-1].chapter}</span>`:`<br><span class="soft">对手强度：${strength[m.level]}</span>`}</p>${button('上场','data-act="play"')}<button class="btn" data-act="warmUp">先热身</button></div>`]
  },
  intro(){
@@ -20416,7 +20640,7 @@ const screens={
   const e=ended,w=e.won,m=match,league=m.mode==='league',o=people[m.rival],s=league&&leagueStops[m.stop-1],last=league&&m.stop===leagueStops.length;
   const row=(a,b,c='')=>`<p><span>${a}</span><b class="${c}">${b}</b></p>`;
   const rows=[!w&&row('输在哪',e.loss.text),!w&&row('下次试试',o.beat),stats.lit.length&&row('第一次打出',stats.lit.slice(0,3).map(k=>moveName[k]).join('、'),'c-good'),m.series&&row('每局比分',stats.sets.map(x=>x.join(' : ')).join('　'))].filter(Boolean).slice(0,league&&!w?2:3);
-  return [live(w?'shade-r':'shade-r dark',league?m.stop:0),`<div class="text"><h1 class="giant in ${w?'c-accent':''}">${w?'胜利':'惜败'}</h1><div class="sc in"><b class="num">${(m.series?games:scores).join(' : ')}</b>${face(m.rival,40)}</div>
+  return [live(w?'shade-r':'shade-r dark',league?m.stop:0),`<div class="text"><h1 class="giant in ${w?'c-accent':''}">${w?'胜利':'惜败'}</h1><div class="sc in"><b class="num" style="${m.ids?'font-size:39px':''}">${(m.series?games:scores).join(' : ')}</b>${m.ids?'<small style="font-size:14px;line-height:1.55">我方　'+teamNames(m,0)+'<br>对方　'+teamNames(m,1)+'</small>':face(m.rival,40)}</div>
   ${league&&(w?s.won:s.lost)?`<p class="quote in" style="--i:1">${storyLine(s,w?'won':'lost',career.player)}</p>`:''}
   <dl class="in" style="--i:1">${[['最长回合',longest],['完美击球',perfects],['杀球得分',sum(stats.winners,'s','single','jump','c')],['最快一拍',stats.fast||0]].map(x=>`<div><dt>${x[0]}</dt><dd class="num">${x[1]}</dd></div>`).join('')}</dl>
   <div class="rows in" style="--i:2">${rows.join('')}</div></div>
@@ -20573,6 +20797,7 @@ const loading=()=>parkArt.waiting||typeof cast!=='undefined'&&[playerStyle,oppon
 
 function choose(next){match=next;prepare(next.rival);show('ready')}
 function setUp(m){
+ storyAI.set(m.mode==='league'?m.stop:0,m.mode==='league'?m.level:0);
  applySettings([training(m)?1:0,m.level,steady,m.practice||0,movementMode,qualityMode,takeoff,m.pointsMode||0,m.series||0,career.player,m.rival]);
  if(typeof heldRackets!=='undefined'){heldRackets[0]=m.trialBat??career.racket;heldRackets[1]=rivalRacket[m.rival]}
  parkArt.screen('intro',m);campusFilm.reset(m);parkArt.rates?.reset();
@@ -20582,6 +20807,7 @@ function setUp(m){
 const blank=()=>({played:{},winners:{},won:{},lost:{},perfects:0,fast:0,longest:0,sets:[],lit:[],over:false});
 function play(quick){
  if(edition?.holdForConfirmation())return;
+ if(match.ids)return startPair();
  cue('start');setUp(match);stats=blank();
  lit=[];
  if(training(match)){show(null);return}
@@ -20599,7 +20825,7 @@ function play(quick){
 }
 function resumeMatch(){
  const r=career.resume;match={...r.match};
- edition?.restoreKit(r);
+ edition?.restoreKit(r);if(match.ids)return enterPair(r);
  if(match.rival===career.player||!people[match.rival])match.rival=others()[0];
  setUp(match);stats={...blank(),...r.stats};
  scores=[...r.scores];games=[...r.games];server=r.server;longest=stats.longest;perfects=stats.perfects;
@@ -20652,13 +20878,10 @@ function finish(won){
  const m=match;stats.longest=longest;stats.perfects=perfects;stats.over=true;
  ended={won,loss:lesson()};career.resume=null;edition?.completed(m);
  if(m.mode==='league'){
-  const margin=scores[0]-scores[1];
-  // Close matches leave the level alone. A rout either way moves the next one a step.
-  if(margin>=6||margin<=-4)career.ease=clamp((career.ease||0)+Math.sign(margin),-1,1);
-  if(!won)match={...leagueMatch(m.stop),rival:m.rival};
-  else if(m.stop===career.stop){career.stop++;ended.first=true}
+  if(won&&m.stop===career.stop){career.stop++;ended.first=true}
+  if(m.ids)for(const [k,n] of Object.entries(stats.lost))career.lost[k]=(career.lost[k]||0)+n;
  }
- theatre.warm(career.player);theatre.warm(m.rival);save();cue(won?'win':'lose');later(()=>show('result'),1500)
+ theatre.warm(career.player);theatre.warm(m.rival);save();cue(won?'win':'lose');m.ids?show('result'):later(()=>show('result'),1500)
 }
 // Inside a league match the one ahead by four or more meets a little more resistance.
 function balance(){
@@ -20797,7 +21020,7 @@ const acts={
   setTimeout(()=>wipe(()=>{root.classList.remove('chosen');acts.leavePick()}),900)
  },
  // Straight from the first choice to the first match.
- leavePick(){if(from==='start'){from='home';choose(leagueMatch());return}if(from==='ready'){if(match.rival===career.player)match=match.mode==='quick'?quickMatch():leagueMatch(match.stop);choose(match)}else{from='home';go('home')}},
+ leavePick(){if(from==='start'){from='home';choose(leagueMatch());return}if(from==='ready'){if(match.rival===career.player)match=match.mode==='quick'?quickMatch():{...match,rival:hostOf(match.stop)};choose(match)}else{from='home';go('home')}},
  league:()=>choose(leagueMatch()),stop:()=>choose(leagueMatch(pick??now())),quick:()=>{save();choose(quickMatch())},
  play:()=>play(),resume:resumeMatch,giveUp(){career.resume=null;save();go('home')},
  skipIntro(){if(performance.now()-first>600&&!loading()){delete root.dataset.warm;show(null)}},
@@ -20930,9 +21153,17 @@ const edition=(()=>{
    if(!career[field]||typeof career[field]!=='object'||Array.isArray(career[field]))career[field]={}
   }
   const pair=x=>Array.isArray(x)&&x.length===2&&x.every(n=>Number.isInteger(n)&&n>=0&&n<=31);
+  // Some earlier saves predate the per-stop slots.
+  if(!career.recent&&career.resume?.match?.mode==='league'){
+   const slot=keyOf(career.resume.match);
+   if(!career.matches[slot]){
+    career.matches[slot]={player:career.player,racket:career.racket,...career.resume};
+    career.recent=slot
+   }
+  }
   for(const [k,r] of Object.entries(career.matches)){
    const m=r?.match;
-   if(!m||k!==keyOf(m)||!(m.mode==='quick'||m.mode==='league'&&Number.isInteger(m.stop)&&leagueStops[m.stop-1])||
+   if(!m||(m.ids&&!validPair(r))||k!==keyOf(m)||!(m.mode==='quick'||m.mode==='league'&&Number.isInteger(m.stop)&&leagueStops[m.stop-1])||
       !roster.includes(m.rival)||!roster.includes(r.player)||m.rival===r.player||!rackets[r.racket]||
       ![0,1].includes(m.series)||![0,1].includes(r.server)||!strength[m.level]||!lengths.includes(pointLimits[m.pointsMode])||
       !pair(r.scores)||!pair(r.games)||!Array.isArray(r.stats?.sets)||!r.stats.played||!r.stats.won||!r.stats.lost)delete career.matches[k]
@@ -20960,7 +21191,7 @@ const edition=(()=>{
   const r=saved(keyOf(match)),isRestart=previous==='pause';
   return [court('shade-all'),`<div class="decision"><p class="c-accent">${title(r.match)}</p>
    <h1 class="title">${isRestart?'重新开局？':'已有一场比赛'}</h1>
-   <p>${people[r.player].name}　<b>${r.scores.join(' : ')}</b>　${people[r.match.rival].name}</p>
+   <p>${eventName(r.match)} · ${r.match.ids?teamNames(r.match,0):people[r.player].name}　<b>${r.scores.join(' : ')}</b>　${r.match.ids?teamNames(r.match,1):people[r.match.rival].name}</p>
    <p class="soft">开新局会替换这场比赛的比分。</p>
    <div><button class="btn" data-act="cancelReplace">返回</button><button class="btn bad" data-act="replace">开新局</button>
    ${button('继续原局','data-act="resumeOld"')}</div></div>`]
@@ -20996,7 +21227,7 @@ const edition=(()=>{
     <button class="storyLink" data-go="league" aria-label="查看故事十站">
      <span class="kicker">${icon('guide')}故事模式 <b>${two(n)} <em>/ 10</em></b></span>
      <strong>美好的一天</strong>
-     <span class="where">${r?people[r.player].name+'　'+scoreText(r)+'　'+people[r.match.rival].name:allDone()?'十站已通关 · 重访球场':s.when+'　'+s.place}</span>
+     <span class="where">${r?eventName(r.match)+' · '+people[r.player].name+'　'+scoreText(r)+'　'+people[r.match.rival].name:allDone()?'十站已通关 · 重访球场':eventName(leagueMatch(n))+' · '+s.when+' '+s.place}</span>
      ${progress(n)}
     </button>
     ${button((r?'继续比赛':allDone()?'重温故事':n===1?'开启故事':'继续故事')+icon('arrow'),r?'data-act="resumeStory"':'data-go="league"')}
@@ -21035,12 +21266,12 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
    <div class="text in"><p class="kicker">第 ${two(n)} 站　/　${s.when}</p>
     <h1 class="title">${s.chapter}</h1><p class="where">${icon('pin')}${s.place}</p><p class="aside">${s.aside}</p>
    </div>
-   <div class="host in" style="--c:${o.color}"><p class="tint">${o.type}型</p><h2>${o.name}</h2>
-    <p>${o.habit}</p><p class="small soft">${format(m)}　·　${strength[m.level]}</p>
+   <div class="host in" style="--c:${o.color}">${opponentFaces(m)}<p class="tint">${m.ids?'双打对手':o.type+'型'}</p><h2 style="${m.ids?'font-size:29px':''}">${m.ids?teamNames(m,1):o.name}</h2>
+    <p>${m.ids?'电脑搭档 · '+people[m.ids[1]].name:o.habit}</p><p class="small soft">${format(m)} · ${strength[m.level]}</p>
     ${r?button('继续　'+scoreText(r),'data-act="resumeStop"'):open?button(won?'重打一场':'赛前准备','data-act="stop"'):`<button class="btn" disabled>${icon('lock')}先赢下第 ${n-1} 站</button>`}
     ${r?'<button class="newStop" data-act="stop">另开一局</button>':''}
    </div>
-   <div class="road">${leagueStops.map((x,i)=>`<button class="${done(i+1)?'done':i+1===now()?'at':'lock'} ${i+1===n?'on':''}" data-stop="${i+1}" aria-label="第 ${i+1} 站，${x.where}" aria-pressed="${n===i+1}"><i class="num">${done(i+1)?icon('check'):i+1>now()?icon('lock'):i+1}</i><span>${x.short}</span></button>`).join('')}</div>`]
+   <div class="road">${leagueStops.map((x,i)=>`<button class="${done(i+1)?'done':i+1===now()?'at':'lock'} ${i+1===n?'on':''}" data-stop="${i+1}" aria-label="第 ${i+1} 站，${x.where}，${eventName(saved("stop"+(i+1))?.match||leagueMatch(i+1))}" aria-pressed="${n===i+1}"><i class="num">${done(i+1)?icon('check'):i+1>now()?icon('lock'):i+1}</i><span>${x.short}${(saved("stop"+(i+1))?.match||leagueMatch(i+1)).ids?' · 双':''}</span></button>`).join('')}</div>`]
  };
  stagings.league=()=>{
   const n=pick??now(),id=saved('stop'+n)?.match.rival??hostOf(n);
@@ -21105,6 +21336,7 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
  };
  const leavePick=acts.leavePick;
  acts.leavePick=()=>{
+  if(from==='ready'&&match.ids)match=leagueMatch(match.stop);
   if(from==='pairs'){go('pairs');return}
   if(from==='ready'&&match.mode==='quick'&&match.rival===career.player){
    match=match.demo?{...match,rival:hostOf(match.demo)}:{...quickMatch(),venue:match.venue}
@@ -21120,6 +21352,7 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
  };
  // Return to the exact stop or lineup that led to the current screen.
  function beforeVisit(name){
+  if(['league','home','quick','arena','pairs'].includes(name))storyAI.set(0,0);
   if(name==='home'){match=null;career.resume=saved(career.recent)||null}
   if(name==='quick'&&!others().includes(career.quick.rival))career.quick.rival=others()[0];
   if(name==='settings')tab='声音'
@@ -21226,6 +21459,12 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
  function open(){
   repair();
   const query=new URLSearchParams(location.search);
+  if(query.get('from')==='story'){
+   const n=Number(query.get('pick')),r=saved('stop'+n);
+   history.replaceState(null,'',location.pathname+(parkPerf?'':'?perf=0'));
+   if(r?.match.ids&&r.run===query.get('run')&&storyResult(n,r.scores)){resumeSlot('stop'+n);return}
+   pick=leagueStops[n-1]?n:now();show('league');return
+  }
   const pairs=query.get('mode')==='pairs';
   if(query.has('from')||pairs)history.replaceState(null,'',location.pathname);
   const n=Number(query.get('stop'));

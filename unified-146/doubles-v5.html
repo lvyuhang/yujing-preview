@@ -3949,7 +3949,7 @@ function presentFrame(){}
 function presentPaused(){}
 let rotated=false,viewW=0,viewH=0;
 
-const cNight=new URLSearchParams(location.search).get('night')!=='0';
+const cNight=!new URLSearchParams(location.search).has('story')&&new URLSearchParams(location.search).get('night')!=='0';
 ;
 // Wall-clock intervals between rendered frames. Never use simulation time:
 // slow motion, a contact freeze and the dt cap must not conceal a missed frame.
@@ -6202,7 +6202,7 @@ function rallyFlight(f,hitter,watch=false){
  const drive=f.g?.drive??1,power=sqrt(ability(hitter).power);
  f.originalContact=f.contact;
  const clock=feedClock(f);
- const receive=assist?(training?.78:[.87,.955,1][level]):1;
+ const receive=storyAI.receive(f,kind,assist,assist?(training?.78:[.87,.955,1][level]):1);
  const flat=kind==='j'||(kind==='s'&&!f.smash);
  // Soft touches travel close to real time. Give power to the start of
  // flat shots instead of speeding up their fall as well.
@@ -8499,6 +8499,168 @@ const directionCodes={KeyW:'up',KeyS:'down',KeyA:'left',KeyD:'right',ArrowUp:'up
 // Court speeds in m/s, shared by both players. Match averages are near 1.2 and
 // anything over 3 counts as hard running, so recovery stays under that line and
 // only a chase goes beyond it.
+// The route supplies the confirmed match. No saved preference, tutorial,
+// one-off exhibition or direct court link activates this coach.
+const storyAI=(()=>{
+ let station=0,grade=0,pressure=0;
+ function set(stop,level){
+  station=Number.isInteger(stop)&&stop>=1&&stop<=10?stop:0;
+  grade=station&&Number.isInteger(level)?Math.max(0,Math.min(2,level)):0;
+  pressure=station?Math.min(1,.12+.067*(station-1)+.14*grade):0
+ }
+ function receive(f,k,assist,standard){
+  if(!station||!assist||f.serving||f.netFault||training||!(k==='j'||k==='s'))return standard;
+  return max(standard,.935+.065*pressure)
+ }
+ function window(f,standard){
+  return station&&!training&&!f.serving?min(standard,.322-.057*pressure):standard
+ }
+ function chase(f,body){
+  // Improve the split step and recovery between shots; retain the original
+  // reach, fatigue, shot clock and final contact constraints.
+  f.go=min(f.go,(f.serving?.074:.063)-.036*pressure+.026*strain);
+  f.speedLimit=max(f.speedLimit,(4.43+.74*pressure)*mix(body.speed,1,.73*pressure)*
+   (1-(.17-.1*pressure)*strain)*(1-.1*weariness(1)))
+ }
+ function start(f,t){
+  if(!station||f.serving||f.netFault||f.out||style(f.k)!=='j'||t<=f.netTime+.045)return t;
+  // Take a passing drive early only when this player has already moved up.
+  if(rival.z< -3.85||strain>.76&&pressure<.68||strain>.52&&pressure<.64)return t;
+  const early=max(t-.042-.085*pressure,f.netTime+.045);
+  const p=path(f,early);
+  return p.y>=1.14&&p.y<1.96&&p.z<-.31?early:t
+ }
+ function cover(f,base){
+  // A deep return gives the defender time to split near centre. Keep the
+  // character's own side and leave the back open when following a drop.
+  const forward=f.smash||style(f.k)==='l'||style(f.k)==='n';
+  const z=forward?-2.66:style(f.k)==='j'?-2.95:-3.32;
+  base[1]=mix(base[1],z,.43+.27*pressure);
+  // The straight-line specialist still leans towards the hitter; recover
+  // across centre before a full clear lands instead of camping on a sideline.
+  base[0]*=1-(style(f.k)==='k'?.69:.32)-.23*pressure;
+  if(style(f.k)==='k')base[0]+=.14*pressure*f.point.x
+ }
+ function reply(f,pick,late){
+  const a=f.point,h=a.y,front=a.z>-2.18;
+  // A balanced defender can turn the pace of a deep smash into an
+  // angled block. If pulled wide or late, just get the shuttle back.
+  if(pressure>.64&&!late&&h>.77&&h<1.44&&me.z>3.65&&!f.serving&&
+     (style(f.k)==='s'||style(f.k)==='j')&&Math.random()<.38+.44*pressure){
+   const side=me.x>.22?-1:me.x<-.22?1:Math.sign(a.x||1);
+   return {k:front?'n':'d',x:side*between(1.95,2.34),z:between(.72,1.19)}
+  }
+  if(late||h<.9){
+   // A stretched pickup can sit up around midcourt. A fast runner who
+   // takes it high can attack the block before the defender recovers.
+   if(!f.serving&&h<1.42&&a.z> -4.5&&Math.random()<.31-.11*pressure)
+    return {k:'h',x:clamp(.77*a.x,-1.8,1.8),z:between(2.78,3.84)};
+   return pick
+  }
+  // Use body positions at the instant the shuttle crosses our racket side.
+  // Neither the stick nor a queued command is available to the decision.
+  const roll=Math.random(),open=me.x>.38?-1:me.x<-.38?1:a.x>0?-1:1;
+  const side=roll<.27?Math.sign(a.x||open):open;
+  const line=side*(1.94+.34*pressure+between(-.21,.16));
+  const body=clamp(me.x+(me.vx||0)*.08,-1.95,1.95);
+  const switchEnd=me.z<2.7;
+  const tired=weariness(1),inPosition=!f.lateSave&&
+    (strain<.86||pressure>.64&&h>=2.18&&a.z> -5.64);
+  const ready=inPosition&&tired<.68;
+  const follow=ready&&pressure>.64&&recentFeeds.length&&rally>2&&['s','j'].includes(style(recentFeeds[0].k));
+  // Follow a short lift before that side recovers. The open lane changes
+  // when a player is already heading back towards the centre.
+  if(ready&&pressure>.37&&!f.serving&&h>=2.04&&a.z> -4.34-.82*pressure&&
+     roll<(follow?.69:.34)+.24*pressure){
+   const reverse=abs(me.vx)>.82?Math.sign(-me.vx):open;
+   return {k:'s',x:roll<.12?body:reverse*(2+.28*pressure),z:max(3.24,-a.z*.94)}
+  }
+  // The front-court player uses angled drives and short blocks rather
+  // than spending the final reserve on an unreachable rear-court jump.
+  if(pressure>.32&&likeness[opponentStyle]===2&&h>1.02){
+   if(h>=2.22&&ready&&roll<.74)return {k:'s',x:line,z:max(3.53,-a.z*.86)};
+   if(h>=1.63&&front&&roll<.85)return {k:'p',x:line,z:2.52};
+   if(h<1.93&&h>1.26&&roll<.67)return {k:'j',x:line,z:3.65};
+   if(me.z>3.24&&roll<.82)return {k:front?'n':'l',x:line,z:1.08};
+   if(me.z<2.88&&roll<.72)return {k:h>1.26&&h<1.86?'t':'k',x:line,z:5.77}
+  }
+  if(h>=2.02&&pressure>.64&&me.z>3.48&&roll<.29)
+   return {k:'l',x:open*2.24,z:.94};
+  if(tired>.68&&h>=2.03&&pressure>.36&&roll<.61)
+   return {k:'l',x:line,z:1.22};
+  if(h>=2.03&&ready){
+   if(roll<.42+.37*pressure||h>2.22&&a.z>-3.3&&roll<.85)
+    return {k:'s',x:roll<.085?body:line,z:max(3.46,-a.z*.81)+between(0,.41)};
+   if(me.z>3.88&&roll<.91)return {k:'l',x:line,z:between(.96,1.75)};
+  }
+  if(front&&h>1.64&&inPosition&&!f.serving&&roll<.47+.38*pressure)
+   return {k:'p',x:line,z:between(2.4,3.48)};
+  if(front&&switchEnd&&h<1.64&&roll<.46+.31*pressure)
+   return {k:h>=1.33?'t':'h',x:line,z:between(5.24,5.98)};
+  if(h>1.19&&h<1.99&&roll<.54+.28*pressure){
+   const x=roll<.12+.10*pressure?body:line;
+   return {k:'j',x,z:between(3.5,4.7)}
+  }
+  if(pressure>.6&&inPosition&&h>=1.48&&h<1.96&&a.z> -3.76&&roll<.93)
+   return {k:'t',x:open*2.14,z:5.42};
+  if(h<1.22&&me.z>3.65&&roll<.67)return {k:front?'n':'d',x:line,z:between(.95,1.62)};
+  return pick
+ }
+ function load(f,g,k,late){
+  if(late||f.lateSave||style(k)!=='j'&&style(k)!=='s')return;
+  const high=f.point.y>1.92;
+  g.charge=mix(g.charge,(high?.56:.38)+.31*pressure,.48+.26*pressure)
+ }
+ function reaction(r,serve){
+  if(!station||r.home||duo.watch||serve)return serve?.07:.085;
+  return .082-.043*pressure
+ }
+ function pairRun(team){
+  for(const r of team){
+   const body=ability(r),wear=unit(1-energy[r.seat]/effort.tired);
+   r.topSpeed=max(r.topSpeed,(4.24+.56*pressure)*body.speed*(1-.12*wear));
+   r.push*=1+.105*pressure
+  }
+ }
+ function pairCover(f){
+  if(!f.incoming){
+   const r=duo.players[f.owner];
+   f.go=reaction(r,f.serving)*feedClock(f)
+  }else if(!f.serving&&duo.formation[1]==='attack'){
+   const r=duo.players[duo.lead[1]];
+   if(r&&r.goal){
+    r.goal.x=clamp(r.goal.x+.16*pressure*f.point.x,-1.55,1.55);
+    r.goal.z=-1.91+.32*pressure
+   }
+  }
+ }
+ function pairReply(r,f,choice){
+  const p=f.point;
+  if(p.y<1.08||energy[r.seat]<.26||f.serving&&f.k==='k')return choice;
+  const roll=Math.random(),front=abs(p.z)<2.4;
+  const [a,b]=duoTeam(0);
+  const seam=clamp((a.x+b.x)*.5,-1.86,1.86);
+  const hip=clamp((a.z<b.z?a.x:b.x)+between(-.28,.28),-2.37,2.37);
+  if(!choice.plant&&front&&p.y>=1.67&&!f.serving&&roll<.32+.49*pressure){
+   const gap=clamp(duoSpace(1,2.8,p),-2.52,2.52);
+   return {k:'p',target:v(roll<.14?hip:roll<.34?seam:gap,.04,between(2.42,3.62)),variant:null}
+  }
+  if(!choice.plant&&p.y>=1.27&&p.y<1.95&&roll<.17+.39*pressure){
+   const x=roll<.13?hip:roll<.26?seam:clamp(duoSpace(1,4.78,p),-2.42,2.42);
+   return {k:abs(p.x-x)>1.86?'a':'j',target:v(x,.04,between(4.12,5.16)),variant:null}
+  }
+  if(!choice.plant&&p.y>2.04&&p.y<2.72&&abs(p.z)<3.34&&roll<.38+.42*pressure)
+   return {k:'s',variant:'s',target:v(clamp(duoSpace(1,3.74,p),-2.51,2.51),.04,3.74)};
+  if((choice.k==='s'||choice.k==='j')&&roll<.24+.26*pressure)
+   choice.target.x=roll<.13?hip:seam;
+  return choice
+ }
+ return {set,get stop(){return station},get level(){return grade},
+  get penalty(){return .62-.49*pressure},
+  get split(){return station?1.11+.34*pressure**2:1},
+  receive,window,chase,start,cover,reply,load,reaction,pairRun,pairCover,pairReply}
+})();
+
 const pace={
  run:3.72,            // manual stick at full push, before the side and rear factors
  sprint:4.5,          // what a long run to a distant shuttle builds up to after the first strides
@@ -10759,7 +10921,7 @@ function render(dt){
  if(toSpark){emitSpark(toSpark);toSpark=null}
 
  let plan=state==='serve'&&server?{point:serveDest,remain:serveSpan-serveTime}:state==='live'&&!shot.incoming&&shot.canReach?{point:shot.point,remain:shot.contact-shot.elapsed}:null;
- for(const r of duo.players.slice(1))pose(clock,duoPose(r),r);showCharge();duoHUD();showRunSpot();showAimSpots(dt/feedClock(shot));castCourt(dt);drawFX(dt)
+ for(const r of duo.players.slice(1))pose(clock,duoPose(r),r);showCharge();duoHUD();showRunSpot();showAimSpots(dt/feedClock(shot));if(storyPair)storyExtras.draw(dt);castCourt(dt);drawFX(dt)
 }
 const playerImages=['avatar0.webp','avatar1.webp','avatar2.webp','avatar3.webp'];
 function syncScoreboard(){
@@ -14144,6 +14306,17 @@ const venues={
  roof: {level:.38,shade:5400,space:[.065,.063,.26,2250]},
  night:{level:.39,shade:7800,space:[.051,.029,.19,2750]}
 };
+// Shared recordings sit at different distances along the ten-stop route.
+// The gym gets a long, bright return. The lake has no close side walls.
+Object.assign(venues,{
+ lake:  {track:'sea', level:.20,shade:4100,speed:.90,space:[.027,.036,.12,1950]},
+ school:{track:'park',level:.31,shade:6400,speed:1.05,space:[.076,.034,.23,3500]},
+ middle:{track:'yard',level:.49,shade:5900,speed:1.03,space:[.102,.041,.29,3100]},
+ hall:  {track:'yard',level:.47,shade:3700,speed:.92,space:[.175,.019,.48,4750]},
+ dorm:  {track:'park',level:.32,shade:5100,speed:.96,space:[.093,.024,.26,2900]},
+ city:  {track:'roof',level:.44,shade:7100,speed:1.04,space:[.082,.032,.25,3200]}
+});
+
 const ambience={name:null,on:true,now:null,echo:null,clips:new Map(),revision:0,fading:new Set()};
 try{ambience.on=preferences.getItem('super10.ambience')!=='off'}catch{}
 // The two day-146 pages share the same music preference. Keep this layer
@@ -14247,7 +14420,7 @@ function fadeVenue(old,seconds){
 // the pre-roll once, at decode time. The original loop length stays exact.
 async function fetchVenue(name,ctx){
  try{
-  const res=await fetch(`flow/sound/${name}.mp3`);
+  const res=await fetch(`flow/sound/${venues[name]?.track||name}.mp3`);
   if(!res.ok)return null;
   const data=await res.arrayBuffer();
   const clip=await new Promise((done,fail)=>ctx.decodeAudioData(data,done,fail));
@@ -16146,26 +16319,84 @@ function castCourt(dt){
 // own time of day, and goes by its deck name. The immersive lens and computers always use the
 // modelled deck. Sound follows venueSound(name), defined by the sound module: the ID of a
 // place with its own court, otherwise 'sea'.
-const venueFiles={"night": {"stage": true}, "park": {"stage": true}};
+const venueFiles={"night": {"stage": true}, "park": {"stage": true}, "middle": {"stage": true}, "city": {"stage": true}, "lake": {"stage": true}, "roof": {"stage": true}, "dorm": {"stage": true}, "hall": {"stage": true}, "school": {"stage": true}};
 // Who waits there, who stands in when that is the player, level, points, and what they
 // say before, after losing and after winning. grade is the light on the seaside picture:
 // red, green, blue in linear light, saturation. tone is the same light laid thinly over the menus.
 // host names somebody who belongs to the place and is met nowhere else, with their own
 // lines. They take over the stop once ability.js and flow.js know that name.
+// The order is also the saved station number. Scenery never changes the match rules.
+// Stop 8 uses the base bay court and terrace. A silent station keeps its empty lines.
 const leagueStops=[
- {id:'park',when:'清早',place:'公园野球场',deck:'清晨木台',rival:1,sub:3,level:0,points:7,grade:[.86,1.08,1.4,.5],tone:'#9fd0e82e',hello:'来得真早，先陪我跑两圈？',won:'跑得动啊，明早我还在这儿。',lost:'别急着走，再来一局。',
-  host:'大爷',lines:{hello:'年轻人，来一局？',won:'热完身了，改天认真打。',lost:'不急不急，喝口水再来。'}},
- {id:'lake',when:'上午',place:'湖边',deck:'晨风木台',rival:6,sub:3,level:0,points:7,grade:[1.12,1.3,1.42,.72],tone:'#d8efff1f',hello:'刚热完身，就等你了。',won:'手感这么好，早饭吃了什么？',lost:'再来，我还没出汗呢。'},
- {id:'bamboo',when:'近午',place:'竹林',deck:'晴空木台',rival:4,sub:2,level:0,points:7,grade:[1.2,1.42,1.2,.8],tone:'#dff5c81c',hello:'打完这局再去吃饭。',won:'行，午饭我请。',lost:'先别想着吃饭，再来一局。'},
- {id:'brick',when:'正午',place:'红砖巷',deck:'烈日木台',rival:5,sub:3,level:1,points:11,grade:[1.42,1.4,1.3,.82],tone:'#fff6dc1c',hello:'大中午的，敢不敢打快一点？',won:'痛快，这才叫打球。',lost:'慢了慢了，再来。'},
- {id:'yard',when:'午后',place:'老院子',deck:'暖阳木台',rival:2,sub:4,level:1,points:11,grade:[1.4,1.24,.98,.95],tone:'#ffe2a81c',hello:'别使劲，看我这一小下。',won:'你也会放小球了。',lost:'球都还没过网，再来一局。'},
- {id:'tea',when:'下午',place:'茶园坡',deck:'海风木台',rival:1,sub:0,level:1,points:11,grade:[1.25,1.05,.8,1.05],tone:'#ffd79a1c',hello:'这回我可不让了。',won:'好吧，是真涨球了。',lost:'再来，腿还有劲吧？'},
- {id:'sea',when:'傍晚',place:'晚霞木台',rival:0,sub:1,level:1,points:11,grade:[1,1,1,1],tone:'#ff9d5a1f',hello:'抬高了，我可就杀了。',won:'这都接得回来？服了。',lost:'再来一局，我接着杀。'},
- {id:'pier',when:'日落',place:'码头',deck:'落日木台',rival:4,sub:2,level:1,points:11,grade:[1.05,.52,.5,1.05],tone:'#c24a3a30',hello:'趁天还亮，打完这局。',won:'天黑前赢的，算你的。',lost:'还看得见球，再来。'},
- {id:'roof',when:'亮灯',place:'天台',deck:'灯影木台',rival:3,sub:5,level:2,points:11,grade:[.36,.34,.7,.85],tone:'#33307a3d',hello:'灯亮了，快一点才痛快。',won:'跟得上我的人可不多。',lost:'眨眼就没了吧？再来。'},
- {id:'night',when:'入夜',place:'公园野球场',deck:'星夜木台',rival:0,sub:1,level:2,points:15,grade:[.13,.2,.46,.75],tone:'#0c1c4a66',hello:'今天最后一局，别留力气。',won:'打了一天，值了！',lost:'天还没亮呢，再来一局。',
-  host:'大爷',lines:{hello:'换了双新鞋，这回认真打。',won:'好！这公园以后归你了。',lost:'灯还亮着，再来一局？'}}
+ {
+  id:'park', when:'06:30', place:'榕树下的公园', short:'榕树下', chapter:'来两个？',
+  rival:1, sub:3, level:0, points:7,
+  aside:'树下有人下棋。大爷朝球场抬了抬拍。',
+  speaker:'树下的大爷', hello:'年轻人，来两个？', won:'好球！晚上还来吗？', lost:'别忙着走。再来两个？',
+ },
+ {
+  id:'lake', when:'08:00', place:'湖畔运动公园', short:'湖畔', chapter:'沿湖晨风',
+  rival:6, sub:3, level:0, points:7,
+  aside:'晨跑的人刚散，湖风吹动柳梢。有人在网前热身。',
+  speaker:'', hello:'', won:'', lost:'',
+ },
+ {
+  id:'school', when:'09:30', place:'小学操场', short:'小学', chapter:'放暑假了',
+  rival:4, sub:2, level:0, points:7,
+  aside:'右边线外，有个孩子跟着你学引拍。',
+  speaker:'场边的小朋友', hello:'叔叔，能教我怎么扣球吗？', won:'叔叔，你们大人也放暑假吗？', lost:'叔叔，你们大人也放暑假吗？',
+ },
+ {
+  id:'middle', when:'11:00', place:'中学校园', short:'中学', chapter:'下课铃响了',
+  rival:3, sub:5, level:1, points:11,
+  aside:'下课铃一响，走廊里的人都跑到了场边。',
+  speaker:'', hello:'', won:'', lost:'',
+ },
+ {
+  id:'hall', when:'13:00', place:'少年宫球馆', short:'少年宫', chapter:'午后的训练馆',
+  rival:5, sub:3, level:1, points:11,
+  aside:'隔壁场还在练多球。教练指了指刚空出来的场地。',
+  speaker:'', hello:'', won:'', lost:'',
+ },
+ {
+  id:'dorm', when:'15:30', place:'大学宿舍旁', short:'大学', chapter:'输的下',
+  rival:1, sub:0, level:1, points:11,
+  aside:'球场边，两位刚轮下来的球友分着冰水。',
+  speaker:'球友', hello:'来得正好，输的下啊。', won:'你接着打，我去买水。', lost:'先歇会儿，给你留了瓶冰水。',
+ },
+ {
+  id:'city', when:'17:30', place:'社区运动中心', short:'社区', chapter:'放工以后',
+  rival:0, sub:1, level:1, points:11,
+  aside:'电脑包放上长凳，皮鞋换成了球鞋。',
+  speaker:'球友', hello:'不好意思，刚开完会。', won:'明天还约这个点？', lost:'不急，离天黑还早。',
+ },
+ {
+  id:'sea', when:'18:30', place:'海湾木台', short:'海湾', chapter:'晚霞刚刚好',
+  rival:4, sub:2, level:2, points:11,
+  aside:'朋友们在边线外看球。晚霞一点点落进海里。',
+  speaker:'', hello:'', won:'', lost:'',
+ },
+ {
+  id:'roof', when:'20:00', place:'城市天台', short:'天台', chapter:'再打一局就走',
+  rival:0, sub:3, level:2, points:11,
+  aside:'风停了。楼下的窗子一扇扇亮起来。',
+  speaker:'球友', hello:'最后一局啊。', won:'行吧，真得走了。', lost:'要不，再来一局？',
+ },
+ {
+  id:'night', when:'21:00', place:'夜晚的公园', short:'夜公园', chapter:'灯还亮着',
+  rival:1, sub:3, level:2, points:15,
+  aside:'兜了一圈，又回到早上那棵树下。',
+  speaker:'树下的大爷', hello:'哟，还没打够啊？', won:'明儿还来啊。', lost:'明天一早，还在这儿。',
+ }
 ];
+for(const s of leagueStops){s.grade=[1,1,1,1];s.tone='#0000'}
+
+// The speaker can be someone at the sideline, independent of the opposing athlete.
+function storyLine(s,field,player){
+ const line=s[field];if(!line)return '';
+ const spoken=player>1?line.replace('叔叔','姐姐'):line;
+ return (s.speaker&&s.speaker!=='球友'?s.speaker+'：':'')+spoken
+}
 for(const s of leagueStops){const host=playerNames.indexOf(s.host);if(host>=0)Object.assign(s,s.lines,{rival:host});s.own=!!venueFiles[s.id];s.where=s.own?s.place:s.deck||s.place;s.stage=venueFiles[s.id]?.stage?`flow/courts/${s.id}/stage.webp`:'terrace';
  // A backdrop of its own already has the right light.
  if(s.stage!=='terrace')s.tone='#0000'}
@@ -17018,7 +17249,7 @@ const visitStop=(()=>{
  }
  return id=>{
   const s=leagueStops.find(s=>s.id===id)||null;
-  globalThis.venueSound?.(s?s.own?s.id:'sea':null);wanted=s;
+  globalThis.venueSound?.(s?s.own?s.id:'sea':null);wanted=s;if(storyPair)storyExtras.enter(id);
   // The first picture is still arriving, or this device draws the modelled court.
   if(!courtPictures.length)return;
   if(picturesLeft){setTimeout(()=>{if(wanted===s)visitStop(id)},300);return}
@@ -17030,6 +17261,320 @@ const visitStop=(()=>{
 })();
 
 ;
+function makeSchoolBoy(T,world){
+ // A sideline spectator. All joints are local, feet stay on the blue strip.
+ const root=new T.Group();root.name='03 · 看球的男孩';root.position.set(5,0,-2.2);root.visible=false;world.add(root);
+ const skin=0xda976c,hair=0x211b22,navy=0x183150,red=0xdc3f22,ivory=0xf6f1df,cyan=0x1b9bbb;
+ const v=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),up=v(0,1,0),axis=v(),origin=v();
+ const mat=new T.MeshLambertMaterial({vertexColors:true});
+ const sphere=new T.SphereGeometry(1,10,7),box=new T.BoxGeometry(),cone=new T.CylinderGeometry(.83,1,1,10);
+ // Batch fixed details into one vertex-coloured mesh per moving bone at startup.
+ function part(name,items){
+  const pos=[],nor=[],col=[],idx=[],vec=v();
+  for(const [geo,tint,x,y,z,w,h,d,rx=0,ry=0,rz=0] of items){
+   const color=new T.Color(tint),q=new T.Quaternion().setFromEuler(new T.Euler(rx,ry,rz));
+   const m=new T.Matrix4().compose(v(x,y,z),q,v(w,h,d)),n=new T.Matrix3().getNormalMatrix(m),off=pos.length/3;
+   for(let i=0;i<geo.attributes.position.count;i++){
+    vec.fromBufferAttribute(geo.attributes.position,i).applyMatrix4(m);pos.push(vec.x,vec.y,vec.z);
+    vec.fromBufferAttribute(geo.attributes.normal,i).applyNormalMatrix(n);nor.push(vec.x,vec.y,vec.z);col.push(color.r,color.g,color.b);
+   }
+   for(const i of geo.index.array)idx.push(off+i);
+  }
+  const g=new T.BufferGeometry();
+  for(const [k,list] of [['position',pos],['normal',nor],['color',col]])g.setAttribute(k,new T.Float32BufferAttribute(list,3));
+  g.setIndex(idx);const p=new T.Mesh(g,mat);p.name=name;root.add(p);return p
+ }
+ const torso=part('校服',[
+  [sphere,navy,0,.003,0,.156,.102,.096],[cone,ivory,0,.186,0,.142,.308,.098,0,0,Math.PI],
+  [sphere,ivory,0,.32,0,.168,.078,.095],[cone,skin,0,.4,0,.052,.116,.048],
+  [sphere,red,0,.372,0,.084,.028,.077],[box,red,0,.296,.087,.222,.032,.012],
+  [box,red,-.071,.319,.079,.042,.05,.014],[box,navy,0,.065,0,.253,.026,.156]
+ ]);
+ const face=part('发梢与表情',[
+  [sphere,skin,0,0,0,.124,.149,.131],[sphere,skin,0,-.039,.122,.014,.018,.019],
+  [sphere,hair,0,.062,-.023,.144,.13,.149],[sphere,0x34252a,-.045,.114,.046,.112,.083,.108,0,.06,-.25],
+  [sphere,hair,.052,.091,.065,.093,.068,.087,0,0,-.35],[sphere,hair,-.062,.087,.105,.075,.036,.048,0,0,.36],
+  [sphere,0x843630,0,-.074,.111,.024,.005,.005],
+  ...[-1,1].flatMap(s=>[
+   [sphere,skin,.121*s,-.011,-.003,.025,.039,.024],[sphere,hair,s*.116,.036,.021,.022,.06,.068],
+   [sphere,hair,s*.047,-.014,.12,.012,.016,.008],[sphere,ivory,s*.047,-.009,.126,.004,.005,.003],
+   [sphere,hair,s*.05,.019,.119,.025,.005,.006,0,s*.31,s*.12]
+  ])
+ ]);
+ const feet=[],arms=[];
+ for(const s of [-1,1]){
+  const x=.148*s,z=-.058*s;
+  const shoe=part('运动鞋',[
+   [sphere,ivory,0,.048,.034,.061,.048,.117],[sphere,navy,0,.021,.032,.064,.02,.12],
+   [sphere,red,.046*s,.052,.041,.017,.016,.056,.25],
+   [cone,ivory,0,.135,0,.04,.133,.041],[cone,cyan,0,.176,0,.04,.018,.042]
+  ]);
+  shoe.position.set(x,0,z);shoe.rotation.y=.17*s;
+  feet.push({s,foot:v(x,.145,z),hip:v(),knee:v(),
+   shin:part('小腿',[[cone,skin,0,0,0,.032,1,.033,0,0,Math.PI],[sphere,skin,0,.47,0,.045,.21,.044]]),
+   thigh:part('短裤',[[cone,skin,0,0,0,.05,1,.05],[cone,navy,0,-.139,0,.087,.822,.091],
+     [box,cyan,s*.076,-.121,0,.013,.713,.029]])
+  });
+  arms.push({s,shoulder:v(),elbow:v(),hand:v(),
+   upper:part('袖口',[[cone,skin,0,0,0,.039,1,.038],[sphere,skin,0,.47,0,.032,.15,.034],
+    [sphere,red,0,-.41,0,.055,.316,.057],[cone,red,0,-.225,0,.055,.49,.058],[cone,ivory,0,.001,0,.051,.079,.054]]),
+   lower:part('前臂',[[cone,skin,0,0,0,.031,1,.032],[sphere,skin,0,.56,0,.035,.237,.035],
+    [sphere,skin,-s*.024,.48,.012,.017,.121,.019]])
+  });
+ }
+ sphere.dispose();box.dispose();cone.dispose();
+ // Soften the contact patch outwards without loading an image.
+ const shade=new T.CircleGeometry(1,20),alpha=new Float32Array(shade.attributes.position.count*4);
+ for(let i=0;i<alpha.length;i+=4)alpha.set([.015,.027,.058,i?0:.52],i);
+ shade.setAttribute('color',new T.BufferAttribute(alpha,4));
+ const shadow=new T.Mesh(shade,new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false}));
+ shadow.rotation.x=-Math.PI/2;shadow.position.set(.055,.007,-.12);shadow.scale.set(.37,.43,1);root.add(shadow);
+ const fit=(obj,p,q)=>{
+  axis.subVectors(q,p);obj.position.lerpVectors(p,q,.5);obj.scale.y=axis.length();
+  obj.quaternion.setFromUnitVectors(up,axis.normalize())
+ };
+ const {sin,cos,exp,min,max}=Math,smooth=t=>{t=min(1,max(0,t));return t*t*(3-2*t)};
+ let clock=0,time=10,prev='',inPlay=false,pose=0;
+ return (visible,dt,state,rally)=>{
+  if(!visible){root.visible=false;prev='';inPlay=false;pose=0;return}
+  dt=max(0,min(dt||0,.07));
+  if(!root.visible){time=state==='ready'?0:10;root.visible=true}
+  const active=state==='live'||state==='serve';
+  if(state==='live'&&rally>=0)inPlay=true;
+  if(!active&&prev!==state&&inPlay){time=0;inPlay=false}
+  if(active)time=10;
+  prev=state;clock+=dt;time+=dt;
+  const aim=smooth((time-.29)/.43)*(1-smooth((time-.94)/.38));
+  pose+=(aim-pose)*(1-exp(-dt*(active?16:24)));
+  const sway=.006*sin(2.05*clock),k=pose,bend=.029*k+.003*sin(clock*3);
+  root.rotation.y=-1.18;
+  origin.set(sway+.035*k,.622-bend,-.022*k);
+  torso.position.copy(origin);torso.rotation.set(.046-.113*k,.21*k,-.078*k,'YXZ');
+  face.position.set(0,.523,.021).applyQuaternion(torso.quaternion).add(origin);
+  face.rotation.set(-.056-.22*k+.015*sin(clock*2.7),.064+.039*sin(clock*1.71),-.053*k,'YXZ');
+  for(const leg of feet){
+   const {s,foot,hip,knee}=leg;
+   hip.set(s*.082,0,0).add(origin);knee.lerpVectors(hip,foot,.56);
+   knee.x+=s*(.012+.011*k);knee.z+=.056+.032*k;
+   fit(leg.thigh,hip,knee);fit(leg.shin,foot,knee)
+  }
+  for(const arm of arms){
+   const {s,shoulder,elbow,hand}=arm;
+   shoulder.set(s*.143,.319,0).applyQuaternion(torso.quaternion).add(origin);
+   // Mirror the player with the near arm, while the other hand points to the shuttle.
+   const high=s===1,angle=high?.41+2.57*k:.47+1.64*k;
+   elbow.set(s*(.044+(high?.117:.029)*k),-.191*cos(k*(high?1.99:1.89)),.019+(high?-.136:.179)*k);
+   elbow.normalize().multiplyScalar(.197).applyQuaternion(torso.quaternion).add(shoulder);
+   hand.set(-s*(.107+.113*k),-cos(angle),sin(angle)).normalize().multiplyScalar(.177).applyQuaternion(torso.quaternion).add(elbow);
+   fit(arm.upper,shoulder,elbow);fit(arm.lower,elbow,hand)
+  }
+ }
+}
+
+// Stop 05. A brief demonstration and a slightly delayed imitation on the next court.
+// The models stand outside the sideline. A rally leaves just their breathing visible.
+function makeTraining(T,world){
+ const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),Y=V(0,1,0);
+ function group(parent,x=0,y=0,z=0){
+  const o=new T.Group();o.position.set(x,y,z);parent.add(o);return o
+ }
+ const root=group(world);root.name='少年宫 · 场边教学';root.visible=false;
+ let built=false,time=0,activity=1;
+ const actors=[];
+ function init(){
+  built=true;
+  const skin=0xc88760,hair=0x1b1823,white=0xcdd8d9,navy=0x182b4c,orange=0xd45221,blue=0x21638a;
+  const material=new T.MeshLambertMaterial({vertexColors:true});
+  const sphere=new T.SphereGeometry(1,9,7);
+  // One vertex-coloured draw call per rigid group, irrespective of trim and facial details.
+  function model(parent,name,draw){
+   const pos=[],col=[],nor=[],idx=[];
+   function part(geo,color,position,scale,orientation){
+    const trans=new T.Matrix4().compose(position,orientation||new T.Quaternion(),scale);
+    const rot=new T.Matrix3().getNormalMatrix(trans),vec=V(),base=pos.length/3;
+    const paint=new T.Color(color);
+    for(let k=0;k<geo.attributes.position.count;k++){
+     vec.fromBufferAttribute(geo.attributes.position,k).applyMatrix4(trans);pos.push(vec.x,vec.y,vec.z);
+     vec.fromBufferAttribute(geo.attributes.normal,k).applyMatrix3(rot).normalize();nor.push(vec.x,vec.y,vec.z);
+     col.push(paint.r,paint.g,paint.b)
+    }
+    for(const i of geo.index.array)idx.push(base+i)
+   }
+   function oval(color,x,y,z,w,h,d){part(sphere,color,V(x,y,z),V(w,h,d))}
+   function rod(color,a,b,r,s=r,n=8){
+    const v=V(...a),w=V(...b),axis=w.clone().sub(v);
+    part(new T.CylinderGeometry(s,r,axis.length(),n),color,v.add(w).multiplyScalar(.5),V(1,1,1),new T.Quaternion().setFromUnitVectors(Y,axis.normalize()))
+   }
+   draw(oval,rod,part);
+   const g=new T.BufferGeometry();
+   for(const [key,values] of [['position',pos],['normal',nor],['color',col]])g.setAttribute(key,new T.Float32BufferAttribute(values,3));
+   g.setIndex(idx);
+   const obj=new T.Mesh(g,material);obj.name=name;parent.add(obj)
+  }
+  function shade(parent,feet){
+   const pos=[],alpha=[],idx=[];
+   for(const [x,z,w,h,d] of feet){
+    const base=pos.length/3;
+    pos.push(x,.007,z);alpha.push(1,1,1,d);
+    for(let j=0;j<18;j++){
+     const a=j*Math.PI/9;pos.push(x+w*Math.cos(a),.007,z+h*Math.sin(a));alpha.push(1,1,1,0);
+     idx.push(base,base+1+(j+1)%18,base+1+j)
+    }
+   }
+   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('color',new T.Float32BufferAttribute(alpha,4));g.setIndex(idx);
+   parent.add(new T.Mesh(g,new T.MeshBasicMaterial({color:0x1e1a23,transparent:true,vertexColors:true,depthWrite:false})))
+  }
+  function actor(kid,x,z,angle){
+   const base=group(root,x,0,z);base.name=kid?'小球员':'教练';base.rotation.y=angle;
+   base.scale.setScalar(kid?.753:1);
+   const top=kid?orange:blue,accent=kid?navy:white,shorts=navy;
+   const hips=.872,feet=[[0,0,.45,.35,.29]];
+   model(base,'下肢',(oval,rod)=>{
+    for(const s of [-1,1]){
+     const knee=[s*.159,.494,.103+s*.088],heel=[s*.213,.109,-.023+s*.135];
+     const hem=[s*.145,.615,.071+s*.07];
+     rod(shorts,[s*.099,hips,.01],hem,.113,.101);
+     rod(accent,hem,[hem[0],.594,hem[2]],.102,.098);
+     rod(skin,hem,knee,.079,.064);oval(skin,...knee,.068,.071,.067);
+     rod(skin,knee,heel,.067,.034);rod(white,heel,[s*.192,.26,.011+s*.125],.042,.056);
+     rod(top,[s*.193,.231,.005+s*.127],[s*.193,.247,.007+s*.126],.054,.056);
+     oval(white,heel[0],.071,heel[2]+.045,.077,.064,.144);
+     oval(navy,heel[0],.032,heel[2]+.05,.081,.032,.152);
+     oval(top,heel[0],.07,heel[2]-.041,.072,.042,.05);
+     feet.push([heel[0],heel[2]+.052,.156,.245,.74])
+    }
+    oval(shorts,0,.835,0,.201,.13,.143)
+   });
+   shade(base,feet);
+   const body=group(base,0,hips,0);
+   model(body,'运动服与头部',(oval,rod)=>{
+    oval(top,0,.242,.006,.203,.297,.138);
+    rod(top,[0,.016,0],[0,.38,.014],.183,.176);
+    rod(accent,[0,.022,0],[0,.048,.001],.184,.186);
+    for(const s of [-1,1]){
+     rod(accent,[.032*s,.487,0],[.19*s,.445,.018],.038,.057);
+     rod(accent,[.167*s,.073,.056],[.17*s,.404,.068],.012,.014)
+    }
+    rod(skin,[0,.444,.015],[0,.618,.032],.066,.071);
+    rod(navy,[0,.46,.015],[0,.497,.017],.103,.087);
+    if(!kid){
+     for(const s of [-1,1])rod(navy,[s*.092,.47,.076],[0,.281,.156],.009);
+     oval(0xe1be56,0,.261,.163,.025,.034,.022)
+    }
+    const r=kid?1.11:1;
+    oval(skin,0,.704,.041,.121*r,.152*r,.122*r);
+    oval(skin,0,.688,.146,.025,.033,.039);
+    oval(hair,0,.777,.007,.14*r,.119*r,.146*r);
+    oval(hair,.024,.806,.092,.117*r,.064,.098);
+    oval(hair,-.049,.773,.098,.089,.061,.087);
+    for(const s of [-1,1]){
+     oval(skin,s*.117,.691,.022,.025,.044,.025);
+     oval(hair,s*.046,.701,kid?.159:.149,.010,.013,.009)
+    }
+    if(!kid){
+     oval(navy,0,.817,.024,.149,.088,.161);
+     oval(navy,0,.775,.169,.142,.015,.11);
+     oval(white,0,.818,.181,.026,.017,.009)
+    }
+    // The free hand balances the stroke.
+    rod(top,[.157,.423,0],[.255,.276,.086],.095,.083);
+    rod(skin,[.253,.286,.083],[.293,.192,.135],.065,.051);
+    rod(skin,[.293,.192,.135],[.137,.273,.311],.053,.034);
+    oval(skin,.134,.279,.31,.048,.062,.049)
+   });
+   const arm=group(body,-.182,.415,.008),elbow=group(arm,0,-.287,0),grip=group(elbow,0,-.28,0);
+   model(arm,'肩与上臂',(oval,rod)=>{
+    oval(top,0,0,0,.096,.091,.09);
+    rod(top,[0,.005,0],[0,-.159,0],.097,.084);
+    rod(accent,[0,-.136,0],[0,-.157,0],.086,.085);
+    rod(skin,[0,-.145,0],[0,-.287,0],.067,.051)
+   });
+   model(elbow,'前臂',(oval,rod)=>{
+    oval(skin,0,0,0,.052,.052,.052);
+    rod(skin,[0,0,0],[0,-.267,0],.057,.032);
+    rod(accent,[0,-.182,0],[0,-.225,0],.046,.044);
+    oval(skin,0,-.276,.002,.047,.068,.048)
+   });
+   model(grip,'训练拍',(oval,rod,part)=>{
+    rod(navy,[0,.082,0],[0,-.13,0],.019);
+    rod(white,[0,-.117,0],[0,-.425,0],.009);
+    const turn=new T.Quaternion().setFromAxisAngle(Y,.82);
+    part(new T.TorusGeometry(1,.097,5,20),kid?0xf7a825:0x21476d,V(0,-.513,0),V(.104,.137,.086),turn);
+    // Sparse stringbed, deliberately quiet against the adjacent playing surface.
+    const pt=(x,y)=>V(x,y,0).applyQuaternion(turn).add(V(0,-.513,0)).toArray();
+    for(let j=-2;j<=2;j++){
+     const f=j/3,h=Math.sqrt(1-f*f);
+     rod(0x96a3af,pt(f*.104,-h*.136),pt(f*.104,h*.136),.0028,.0028,4);
+     rod(0x96a3af,pt(h*.104,f*.136),pt(-h*.104,f*.136),.0028,.0028,4)
+    }
+   });
+   actors.push({body,arm,elbow,grip,kid})
+  }
+  actor(false,-5.32,-3.45,-1.62);
+  actor(true,-7.7,-3.9,1.25);
+  sphere.dispose()
+ }
+ const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
+ return (visible,dt,state,rally)=>{
+  root.visible=!!visible;if(!visible)return;
+  if(!built)init();
+  dt=Math.min(.08,Math.max(dt||0,0));time+=dt;
+  const live=state==='live'||state==='serve';
+  activity+=((live?0:1)-activity)*(1-Math.exp(-dt*(live?7:3.4)));
+  for(const {body,arm,elbow,grip,kid} of actors){
+   const t=(time+4.6-(kid?1.65:0))%4.6;
+   const wind=smooth(t/.61)-smooth((t-.69)/.26);
+   const hit=smooth((t-.69)/.28)-smooth((t-1.12)/.78);
+   const breath=.013*Math.sin(time*2.32+(kid?1:0));
+   const w=wind*activity,h=hit*activity;
+   body.rotation.set(.066+breath+.06*h,-.035-.23*w+.225*h,breath*.42);
+   arm.rotation.set(-.51-.89*w-1.1*h,-.13+.47*h,-.24-.51*w+.12*h,'YXZ');
+   elbow.rotation.x=-.76-1.21*w+.44*h;
+   grip.rotation.set(-.74-.20*w+.65*h,.42*h,-.08-.24*w)
+  }
+ }
+}
+
+// The fixed camera is the only lens lined up with these sideline positions.
+// Build each group lazily and switch it off before showing a different court.
+const storyExtras=(()=>{
+ let place=null,active=null,boy=null,coach=null,friends=null;
+ function clear(){
+  active?.(false,0,'ready',0);
+  active=null
+ }
+ function enter(id){
+  if(id===place)return;
+  clear();
+  if(place==='dorm'||place==='sea')friends?.unload();
+  place=id;
+  if(id!=='middle'||!ambience.on||muted)return;
+  for(const [f,t] of [[783.99,.18],[622.25,.54],[698.46,1.03],[466.16,1.38]]){
+   voice(f,f,.030,.83,-.22,t,0,.025);voice(f*2.01,f*2,.005,.48,-.15,t,0,.02)
+  }
+ }
+ function draw(dt){
+  if(!place)return;
+  const visible=steady&&courtPicture.visible&&(place==='sea'?courtOnShow===null:courtOnShow===place);
+  if(!visible){clear();return}
+  if(place==='school')active=boy??=makeSchoolBoy(T,world);
+  if(place==='hall')active=coach??=makeTraining(T,world);
+  if(place==='dorm'||place==='sea')active=friends??=makeWaterBreak(T,world);
+  active?.(true,dt,state,rally,place)
+ }
+ function intro(id,actor){
+  const flow=globalThis.gameFlow,m=flow?.match;
+  const spot=flow?.screen==='intro'&&m?.mode==='league'&&id===m.rival&&leagueStops[m.stop-1]?.id;
+  if(spot==='park'||spot==='night'){
+   actor.loop([[0,playActs.stand],[.52,playActs.raise],[1.18,playActs.raise],[2.12,playActs.blade2],[3.5,playActs.stand]])
+  }else if(spot==='lake'){
+   actor.loop([[0,playActs.stand],[.46,{head:[-8,8,6],armL:[37,31,67,133,38,0,0,2]}],
+    [.87,{head:[-5,9,6],armL:[36,31,67,133,40,1,0,2]}],[1.48,playActs.blade2],[2.34,playActs.guard],[3.34,playActs.stand]],'calm')
+  }else actor.show()
+ }
+ return {draw,enter,intro}
+})();
+
 // What stands on a court that is not the seaside deck. The net, the posts and the
 // players' shadows are drawn live over the court picture, so a place with its own
 // fittings says so here. All of it is only for the eye: the net is as high as ever
@@ -17268,7 +17813,7 @@ const Doubles = (() => {
  // Estimate the earliest playable window for each player. A player's contact
  // is usually ahead of their body. A clear on the rise is left for the rear.
  function intercept(r,samples,kind,rate,serve){
-  const sign=r.home?1:-1, reaction=serve?.07:.085;
+  const sign=r.home?1:-1, reaction=storyAI.reaction(r,serve);
   let best=null;
   for(const {p,t,rising} of samples){
    const depth=p.z*sign, high=p.y>2.02;
@@ -17348,10 +17893,112 @@ function readLineup(params){
  return {ids:pairSeats(player,player===mate?(player===4?1:4):mate),bat:seat('bat',6,0)}
 }
 
-const pairKit=readLineup(duoParams);
+// Only new fixtures use the new schedule. A checkpoint without ids is singles.
+const storyTeams={3:[3,2],5:[6,3],7:[4,5],9:[2,6]};
+function storyLineup(stop,player,rival){
+ const seats=storyTeams[stop];
+ if(!seats)return;
+ const used=new Set([player,rival]);
+ function take(preferred){
+  const id=[preferred,5,1,4,2,6,0,3].find(n=>!used.has(n));
+  used.add(id);return id
+ }
+ return [player,take(seats[0]),rival,take(seats[1])]
+}
+function validPair(r){
+ const m=r?.match,ids=m?.ids,s=leagueStops[m?.stop-1];
+ return !!s&&m.mode==='league'&&storyTeams[m.stop]&&m.series===0&&
+  Array.isArray(ids)&&ids.length===4&&new Set(ids).size===4&&ids.every(i=>Number.isInteger(i)&&i>=0&&i<7)&&
+  ids[0]===r.player&&ids[2]===m.rival&&typeof r.run==='string'&&
+  m.pointsMode===(s.points===7?3:4)&&[0,1,2].includes(m.level)&&
+  Array.isArray(r.boxes)&&r.boxes.length===2&&r.boxes.every((b,i)=>Array.isArray(b)&&b.length===2&&
+    b.includes(2*i)&&b.includes(2*i+1))&&
+  [r.energy,r.hits].every(a=>Array.isArray(a)&&a.length===4&&a.every(Number.isFinite))
+}
+function storyResult(stop,scores){
+ const limit=leagueStops[stop-1].points,cap=limit===7?7:15;
+ return Math.max(...scores)>=limit&&(Math.abs(scores[0]-scores[1])>=2||Math.max(...scores)>=cap)
+}
+
+// A story court owns one stop only. Re-read the career on every point so
+// unrelated quick games and other stops are never rolled back.
+const storyPair=(()=>{
+ if(!duoParams.has('story'))return null;
+ const stop=Number(duoParams.get('story')),slot='stop'+stop,run=duoParams.get('run');
+ const key='yujing.unified146.v1.super10.career.v1';
+ function read(){
+  const c=JSON.parse(localStorage.getItem(key));
+  const r=c?.matches?.[slot];
+  return c?.stop>=stop&&r?.run===run&&r.match.stop===stop&&validPair(r)?c:null
+ }
+ function leave(){
+  storyAI.set(0,0);
+  const q=new URLSearchParams({from:'story',pick:stop,run});
+  if(!parkPerf)q.set('perf','0');
+  location.replace('./?'+q)
+ }
+ const record=read()?.matches[slot];
+ if(!record||storyResult(stop,record.scores)){leave();return null}
+ const {match,stats}=record,venue=leagueStops[stop-1];
+ let played={};
+ function begin(){
+  storyAI.set(stop,match.level);
+  document.title='羽境 · 第 '+stop+' 站 · '+venue.place+'双打';
+  $('pairExit').textContent='保存并回地图';
+  $('pairLeave').textContent='查看结算';
+  $('duoModes').style.display='none';
+  const option=$('duoPause').querySelector('p:last-of-type');
+  option.replaceChildren($('pairSize'),'　调整球员显示大小');
+  duo.game={score:record.scores.slice(),boxes:record.boxes.map(b=>b.slice()),serving:record.server};
+  duo.stats=record.hits.slice();energy.splice(0,4,...record.energy);
+  longest=stats.longest;perfects=stats.perfects
+ }
+ const add=(map,key,n=1)=>map[key]=(map[key]||0)+n;
+ function hit(f){
+  if(f.serving||f.netFault)return;
+  const k=f.smash?.variant||f.strokeKind;
+  add(played,k);add(stats.played,k);
+  if(f.smash)stats.fast=max(stats.fast,Math.round(f.smash.speed*3.6))
+ }
+ function persist(){
+  try{
+   const c=read();
+   if(!c){leave();return}
+   for(const [k,n] of Object.entries(played)){
+    if(!c.moves[k])stats.lit.push(k);
+    add(c.moves,k,n)
+   }
+   Object.assign(stats,{longest,perfects});
+   Object.assign(record,{scores,server,boxes:duo.game.boxes,hits:duo.stats,energy});
+   c.matches[slot]=c.resume=record;c.recent=slot;
+   localStorage.setItem(key,JSON.stringify(c));played={}
+  }catch{
+   openPanel('进度未保存，请检查存储后重试');
+   $('pairBack').onclick=()=>{if(persist()){if(state==='end')leave();else resume(false)}};
+   return false
+  }
+  return true
+ }
+ function point(won,over){
+  if(won&&shot?.by===0&&!shot.netFault&&!shot.out)add(stats.winners,shot.smash?.variant||shot.strokeKind);
+  if(!won&&shot){
+   const cause=shot.fault?'发球':shot.netFault?'下网':shot.out?'出界':style(shot.k)==='s'?'杀球':abs(shot.b.z)<2.5?'网前':abs(shot.b.z)>4.9?'后场':'中场';
+   add(stats.lost,cause)
+  }
+  if(persist()&&over)setTimeout(leave,1350)
+ }
+ function reset(){
+  storyAI.set(stop,match.level);played={};
+  Object.assign(stats,{played:{},winners:{},won:{},lost:{},fast:0,lit:[]});
+  persist()
+ }
+ return {match,bat:record.racket,ids:match.ids,venue,begin,reset,hit,point,leave}
+})();
+
+const pairKit=storyPair||readLineup(duoParams);
 const duo={
  game:Doubles.start(),players:[me,player(true),rival,player()],ids:pairKit.ids,
- watch:duoParams.get('watch')==='1',speed:duoParams.get('speed')==='0.5'?.5:1,
+ watch:!storyPair&&duoParams.get('watch')==='1',speed:!storyPair&&duoParams.get('speed')==='0.5'?.5:1,
  hitting:null,loaded:0,formation:['attack','attack'],lead:[0,2],ended:null
 };
 const duoTeam=s=>duo.players.slice(s*2,s*2+2);
@@ -17476,10 +18123,11 @@ function duoBodies(){
  }
 }
 function duoReset(){
+ if(storyPair&&state==='end')return storyPair.leave();
  dayPairMeter?.reset();parkArt.reset();
  clearKeys();energy.fill(1);games=[0,0];
  duo.game=Doubles.start();scores=duo.game.score;server=0;
- duo.ended=null;longest=perfects=0;duo.stats=[0,0,0,0];
+ duo.ended=null;longest=perfects=0;duo.stats=[0,0,0,0];storyPair?.reset();
  duoReady()
 }
 function duoReady(){
@@ -17509,10 +18157,11 @@ function duoEnd(won,why){
  if(cNight)campusFilm.point(won);
  Doubles.award(duo.game,winner);server=winner;
  longest=max(longest,rally);scoresUI();
- const over=scores[winner]>=15&&(scores[winner]-scores[1-winner]>=2||scores[winner]>=21);
+ const over=storyPair?storyResult(storyPair.match.stop,scores):scores[winner]>=15&&(scores[winner]-scores[1-winner]>=2||scores[winner]>=21);
  const next=Doubles.service(duo.game);
  duo.ended={winner,why,rally,by:who};
  phase(over?'end':'point');wait=1.56;finishSound(won,over);
+ storyPair?.point(won,over);
  const panel=$('result');
  panel.firstElementChild.textContent=name+(over?'获胜':'得分');
  panel.firstElementChild.style.color=won?'#e2ff59':'#fff';
@@ -17565,6 +18214,7 @@ function duoCandidates(f){
   r.topSpeed=(r===me&&!duo.watch?pace.sprint:pace.rival[difficulty])*body.speed*(1-.12*fatigue);
   r.push=pace.push*body.burst*(1-.24*fatigue)
  }
+ if(storyAI.stop&&!f.incoming&&!duo.watch)storyAI.pairRun(team);
  // The front player cannot repeat a complete volley in 50 ms. If that
  // window is missed, the rear partner can still meet the same flight.
  const reaction=f.k==='j'?.30:.29;
@@ -17605,6 +18255,7 @@ function duoPlan(f){
    }
   }
  }
+ if(storyAI.stop&&!duo.watch)storyAI.pairCover(f);
  duoReadThreat(f);duoSupportPlan(f);f.recovery=v(me.goal.x,0,me.goal.z)
 }
 function duoAssign(f,c){
@@ -17652,6 +18303,7 @@ function duoLaunch(f,r=me){
  phase('live');pending=null;rally++;tip=miss='';bird.position.copy(f.a);birdTail=[];
  $('count').textContent=rally;$('record').textContent='最长 '+max(longest,rally)+' 拍';
  f.strokeKind=f.k;f.k=style(f.k);
+ if(r===me)storyPair?.hit(f);
  duoFlight(f,r);timeAttack(f);limitLaunch(f);
  f.out=!f.serving&&isOut(f.b);
  f.left=f.out&&farOut(f.b)>.11;
@@ -17978,6 +18630,11 @@ function duoReply(r,f){
  const variant=k==='s'?(p.y>2.41&&energy[r.seat]>.56&&f.contact>.91?'single':'s'):null;
  return {k,target:v(x,.04,(r.home?-1:1)*z),variant}
 }
+const regularDuoReply=duoReply;
+duoReply=(r,f)=>{
+ const reply=regularDuoReply(r,f);
+ return storyAI.stop&&!r.home&&!duo.watch?storyAI.pairReply(r,f,reply):reply
+};
 function duoHit(r,f){
  const p=f.point,dx=p.x-r.x,dz=(r.z-p.z)*(r.home?1:-1);
  const gap=Math.hypot(dx,dz,max(0,p.y-2.22)*1.45);
@@ -17990,6 +18647,7 @@ function duoHit(r,f){
  g.variant=variant;
  g.charge=r.intent.plant&&q>.65?(variant==='jump'?between(.56,.81):between(.28,.54)):style(k)==='s'?between(.36,.84):between(.16,.56);
  if(variant==='s'&&snapHeight(p)&&gap<=1.22)g.snap=true;
+ if(storyAI.stop&&!r.home&&!duo.watch)storyAI.load(f,g,k,q<.65);
  g.scoop=p.y<1.28;g.slip=nets(k,q<.65);g.sit=!g.slip&&sitsUp(k);
  duo.hitting=r;
  let next;
@@ -18156,7 +18814,7 @@ function duoTick(dt){
 serveFault=p=>Doubles.fault(p,duo.serve);
 startServe=duoStart;ready=duoReady;reset=duoReset;launch=duoLaunch;tick=duoTick;endRally=duoEnd;
 restoreSettings=()=>{
- difficulty=1;steady=1;training=0;movementMode=1;
+ difficulty=storyPair?.match.level??1;steady=1;training=0;movementMode=1;
  try{if(preferences.getItem('camera.fixed')==='yes')steady=2}catch{}
  const lensButton=$('pairLens');
  function labelLens(){lensButton.textContent=steady===2?'镜头 · 固定':'镜头 · 跟拍'}
@@ -18165,7 +18823,8 @@ restoreSettings=()=>{
   steady=steady===2?1:2;labelLens();
   try{preferences.setItem('camera.fixed',steady===2?'yes':'no')}catch{}
  };
- duoBodies();duoInstall();duo.stats=[0,0,0,0];scores=duo.game.score;visitStop(cNight?'night':'park')
+ duoBodies();duoInstall();duo.stats=[0,0,0,0];if(storyPair)storyPair.begin();else storyAI.set(0,0);
+ scores=duo.game.score;visitStop(storyPair?.venue.id||(cNight?'night':'park'))
 };
 previewSkills=()=>{};
 
@@ -18175,7 +18834,7 @@ function duoMenuSound(name){
  if(typeof uiSound==='function')uiSound(name)
 }
 function duoRefresh(){
- $('pairLeave').hidden=state!=='end';
+ $('pairLeave').hidden=state!=='end';if(storyPair)$('again').hidden=true;
  const s=duo.serve,live=state==='live',f=live?shot:null;
  const active=f?.owner??s.server;
  stage.classList.toggle('watch',duo.watch);
@@ -18187,7 +18846,7 @@ function duoRefresh(){
  duo.landing.visible=!!(duo.watch&&live&&!f.netFault&&!f.left);
  if(duo.landing.visible)duo.landing.position.set(f.b.x,.012,f.b.z);
  $('pairScore0').textContent=scores[0];$('pairScore1').textContent=scores[1];
- $('pairInfo').textContent=live?'双打　·　'+rally+' 拍　/　最长 '+max(longest,rally):(cNight?'夜场':'公园')+'双打　·　15 分一局';
+ $('pairInfo').textContent=live?'双打　·　'+rally+' 拍　/　最长 '+max(longest,rally):storyPair?'第 '+storyPair.match.stop+' 站 · 双打 · '+storyPair.venue.points+' 分':(cNight?'夜场':'公园')+'双打　·　15 分一局';
  $('pairMode').textContent=live?Doubles.modeName[duo.formation[0]]+'　·　'+(f.serving?'发球':names[f.strokeKind]):
   (s.box?'左区':'右区')+' · '+(s.server<2?'我方':'对方')+'发球';
  $('duoStatus').style.setProperty('--call',pairColors[active]);
@@ -18263,15 +18922,16 @@ function duoInstall(){
  $('again').onclick=()=>{duoMenuSound('start');duoReset();prev=performance.now()};
  $('pairBack').onclick=()=>resume(false,false);
  globalThis.exitCDoubles=$('pairExit').onclick=$('pairLeave').onclick=()=>{
+  if(storyPair)return storyPair.leave();
   const url=new URL('./?mode=pairs',location.href);
   if(!parkPerf)url.searchParams.set('perf','0');
   location.replace(url)
  };
- $('pairReset').onclick=()=>resume(true,false);
+ $('pairReset').onclick=()=>{if(!storyPair||confirm('重新开局会清除本场比分，确定重开？'))resume(true,false)};
  $('pause').onclick=()=>openPanel();$('help').onclick=()=>openPanel('双打怎么玩');
  $('control').setAttribute('title','控球 J · 按住可瞄准');$('attack').setAttribute('title','进攻 K · 按住可瞄准');
  function duoMode(watch){
-  if(watch===duo.watch||paused)return;
+  if(storyPair||watch===duo.watch||paused)return;
   duo.watch=watch;armAudio();duoMenuSound('confirm');
   if(state==='end'){duoReset();return}
   if(state==='live'||state==='serve'){
