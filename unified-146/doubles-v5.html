@@ -5420,16 +5420,16 @@ function stringResponse(lb,k,quality,charge){
  if(lb===26)return null;
  const tension=(lb-26)/4,clean=ease((quality-.55)/.34),load=unit(charge);
  const kind=style(k),touch=kind==='n'||kind==='l';
- const spread=1+tension*(.23-.49*clean);
- const distance=kind==='k'?.36:kind==='j'?.22:kind==='s'?.17:kind==='l'?.095:.055;
- const reach=-tension*distance*(1-.72*load+.25*(1-clean));
- const rebound=.066*(1-load)+.045*(1-clean);
+ const spread=1+tension*(.37-.81*clean);
+ const distance=kind==='k'?.65:kind==='j'?.38:kind==='s'?.29:kind==='l'?.16:.09;
+ const reach=-tension*distance*(1-.58*load+.25*(1-clean));
+ const rebound=.028+.083*(1-load)+.065*(1-clean);
  const pace=1-tension*(touch?.48:1)*rebound;
- return {spread,reach,pace,dwell:-.009*tension}
+ return {spread,reach,pace,dwell:-.014*tension}
 }
 // A legal serve keeps its exact target and service box.
 function servePace(k){
- return 1+(26-playingPounds())*(k==='k'?.009:.005)
+ return 1+(26-playingPounds())*(k==='k'?.014:.008)
 }
 
 ;
@@ -13784,7 +13784,7 @@ function makeCourtWave(kind,take,pounds=26,surface='mat'){
  const spec=strokes[kind],notes=courtNotes[kind];
  // Tension shifts only string modes. The cork, frame and swing keep their pitch.
  const tension=kind==='frame'?26:pounds,u=(tension-26)/4;
- const ms=spec?Math.max(125,6*spec[2]*(1-.29*u)):notes?Math.max(...notes.map(([at,,,life])=>at+6*life)):205;
+ const ms=spec?Math.max(125,6*spec[2]*(1-.44*u)):notes?Math.max(...notes.map(([at,,,life])=>at+6*life)):205;
  const wave=new Float32Array(Math.round(ms*hz/1000));
  function sample(name,gain,rate=1,at=0){
   const data=drySample(name);
@@ -13812,25 +13812,25 @@ function makeCourtWave(kind,take,pounds=26,surface='mat'){
  }
  if(spec){
   const [bank,freq,decay,tone,body,brush,peak]=spec;
-  const pitch=freq*Math.sqrt(tension/26)*(.995+.01*rand()),heavy=bank==='hard';
-  const life=decay*(1-.29*u);
+  const pitch=freq*Math.pow(tension/26,1.42)*(.995+.01*rand()),heavy=bank==='hard';
+  const life=decay*(1-.44*u);
   sample(bank+(1+take%(heavy?3:2)),.93,.935+rand()*.13);
   // A separate, short cork snap leaves room for the longer string tail.
   if(heavy||bank==='flat'){
    const attack=heavy?.84:kind==='drive'?.61:.31;
-   sample('cork'+(1+take%2),attack*(1+.23*u),.98+.06*rand())
+   sample('cork'+(1+take%2),attack*(1+.41*u),.98+.06*rand())
   }
-  mode(heavy?196:kind==='frame'?416:296,body*(1-.26*u),heavy?12:8,2,1.18);
+  mode(heavy?196:kind==='frame'?416:296,body*(1-.48*u),heavy?12:8,2,1.18);
   mode(pitch*.52,tone*(.69-.46*u),life*.74,1);
-  mode(pitch,tone*.84,life*1.1,1);
+  mode(pitch,tone*(.84+.34*Math.abs(u)),life*1.1,1);
   mode(pitch*1.062,tone*.44,life*.83,1);
-  mode(pitch*1.57,tone*(.44+.18*u),life*.71,2);
+  mode(pitch*1.57,tone*(.44+.32*u),life*.71,2);
   mode(pitch*2.18,tone*(.42+.28*u),life*.48,1);
   mode(pitch*3.24,tone*(.23+.18*u),life*.31,1);
   // Brief, noisy string crossings spread the crack across the middle
   // frequencies. A cut drags for longer, a net shot barely excites them.
   const crack=heavy?.72:bank==='flat'?.40:.18;
-  air(crack,3,heavy?14:9,.79);
+  air(crack*(1+.28*u),3,heavy?14:9,.79+.12*u);
   air(brush*1.94,9,32,.74);
   for(let i=0;i<7;i++){
    mode(pitch*(.69+rand()*1.34),crack*(.067+.065*rand()),life*(.39+rand()*.47),2+rand()*5,.075)
