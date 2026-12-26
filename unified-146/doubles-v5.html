@@ -5942,7 +5942,7 @@ function drawRig(r,scale){
 }
 function rigStatus(){
  const box=$('captureStatus');
- box.hidden=!showRig;
+ if(box.hidden!==!showRig)box.hidden=!showRig;
  if(!showRig)return;
  let mc=me.mc,tag=mc?(mc.kind==='clear'?'正手高远':'反手抽球')+' · '+mc.take:'实时步法';
  let label='21 关节　'+(avatar.label||tag);
@@ -7426,8 +7426,6 @@ function drawAim(scale,dt){
   const a=strokeTouch;
   const label=waitingAim?(a.mode?'进攻':'控球'):a.choice?phoneShotLabel(a.feed,a.choice.key):a.mode?'发高远球':'发小球';
   c=a.mode?'#ffd19a':'#99ffeb';
-  ctx.font='bold 13px system-ui,sans-serif';ctx.textAlign='center';
-  const width=ctx.measureText(label).width+14;
   if(waitingAim){
    // Short brackets outside the existing floor marker, never over the shuttle.
    const spot=aimSpots[a.mode].spot;
@@ -7443,6 +7441,8 @@ function drawAim(scale,dt){
    }
    ctx.restore();return
   }
+  ctx.font='bold 13px system-ui,sans-serif';ctx.textAlign='center';
+  const width=ctx.measureText(label).width+14;
   const cork=state==='live'?project(bird.position):null;
   const actors=typeof duo==='undefined'?[rival]:duo.players;
   for(const player of actors){
@@ -18458,19 +18458,20 @@ function weatherCord(c,w,h){
  const webCharge=showCharge;
  showCharge=()=>{
   if(state!=='live'||!shot?.incoming){
-   meterUntil=0;$('charge').classList.remove('on');return
+   meterUntil=0;$('charge').classList.toggle('on',false);return
   }
   const reading=air.real&&wxChargeReading();
   if(!reading){webCharge();return}
   const {zone,pct,limit,capped,label}=reading,box=$('charge');
-  if(!pct&&!shot?.held){meterUntil=0;box.classList.remove('on');return}
+  if(!pct&&!shot?.held){meterUntil=0;box.classList.toggle('on',false);return}
   meterUntil=holdClock()+.45;
   box.style.setProperty('--fill',pct+'%');
   box.style.setProperty('--limit',limit+'%');
   box.style.setProperty('--heat',zone.risky?'#ffa18e':capped||pct>=70?'#ffda92':'#a3e6f3');
-  box.firstElementChild.textContent=pct+'%';
-  box.lastElementChild.textContent=label;
-  box.classList.add('on')
+  const value=pct+'%';
+  if(box.firstElementChild.textContent!==value)box.firstElementChild.textContent=value;
+  if(box.lastElementChild.textContent!==label)box.lastElementChild.textContent=label;
+  box.classList.toggle('on',true)
  }
 })();
 if(cNight)document.title='羽境 · 公园夜场双打';
@@ -19583,10 +19584,12 @@ function duoRefresh(){
  }
 }
 function duoHUD(){
- const shuttlePixel=state==='live'?project(bird.position):null;
+ const tags=!stage.classList.contains('pair-quiet');
+ const shuttlePixel=tags&&state==='live'?project(bird.position):null;
  stage.classList.toggle('pair-anticipate',state==='live'&&!duo.watch&&!shot.incoming&&
   shot.canReach&&!shot.left&&!shot.netFault&&shot.contact-shot.elapsed<=preHitWindow);
- $('pairSwitch').hidden=!duoMaySwitch(shot);
+ const swap=$('pairSwitch'),hideSwap=!duoMaySwitch(shot);
+ if(swap.hidden!==hideSwap)swap.hidden=hideSwap;
  const selected=state==='live'?shot.owner:duo.serve.server;
  for(const r of duo.players){
   const owns=r.seat===selected,mark=r.mark;
@@ -19596,7 +19599,7 @@ function duoHUD(){
   mark.scale.setScalar((owns?1.10+.055*sin(clock*11):.91)*duo.rigScale/1.075);
   const reading=Math.round(energy[r.seat]*50)*2;
   if(reading!==r.reading){r.bar.style.setProperty('--energy',reading+'%');r.reading=reading}
-  if(!r.tag.hidden){
+  if(tags&&!r.tag.hidden){
    const pos=project(v(r.x,2.03*duo.rigScale/1.075+max(0,(r.root.position.y||.84)-.84)+(r.rig.stance.pairLift||0),r.z));
    if(shuttlePixel){
     const dx=abs(pos.x-shuttlePixel.x)-(r.tag.textContent.length>1?27:18);
