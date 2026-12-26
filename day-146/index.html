@@ -6564,19 +6564,22 @@ function shotLens(f,dt){
    press=burst*(1-ease((age-.008)/.044));
    travel*=.48;
    if(age<end){
+    // Scale the forward move and its peripheral blur together. Keep the
+    // contact framing and the timing of the glide identical at any charge.
+    const launch=f.accelerated?1:.82;
     // A timed jump gets up to speed sooner, on the same coast and return.
     const variant=f.smash?.variant;
     const jump=f.accelerated?(variant==='jump'?1:variant==='single'?.6:0):0;
     // Anchor the launch to the actual shuttle, including the contact hold.
     if(l.glide?.shot!==f)l.glide={
      shot:f,lift:min(end*.36,f.accelerated?.053-.014*jump:.063),
-     strength:(.22+.78*burst)*unit(end/.145)*(1+.045*jump)
+     strength:(.22+.78*burst)*unit(end/.145)*(1+.045*jump)*launch
     };
     l.glide.age=age;
     l.glide.distance=unit(bird.position.distanceTo(f.a)/4.6);
     if(!economy){
      const peak=min(.034+.012*jump,end*.45);
-     const speed=burst*ease(age/(.012-.004*jump))*(1-ease((age-peak)/min(.108,end-peak)));
+     const speed=burst*launch*ease(age/(.012-.004*jump))*(1-ease((age-peak)/min(.108,end-peak)));
      l.flow.set(.5,.662,speed)
     }
    }
