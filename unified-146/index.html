@@ -4079,9 +4079,51 @@ return wear
 
 })();
 ;
+// Installed before preferences on both pages. Never lend the real career
+// object to the trial, including on a fresh visit directly to a later stop.
+const storyTrial=(()=>{
+ const query=new URLSearchParams(location.search),value=query.get('storyTrial');
+ const target=/^([1-9]|10)$/.test(value)?Number(value):0;
+ const active=value==='all'||target||query.get('run')?.startsWith('trial-');
+ const prefix='yujing.storyTrial.146.',base='yujing.unified146.v1.',career=base+'super10.career.v1';
+ function clear(){
+  try{
+   for(let i=sessionStorage.length-1;i>=0;i--){
+    const key=sessionStorage.key(i);
+    if(key?.startsWith(prefix))sessionStorage.removeItem(key)
+   }
+  }catch{}
+ }
+ function route(enter){
+  clear();
+  const q=new URLSearchParams(enter?{storyTrial:'all'}:{mode:'league'});
+  if(query.get('perf')==='0')q.set('perf','0');
+  location.replace(location.pathname+'?'+q)
+ }
+ const live={getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)};
+ if(!active)return {active:false,store:live,route};
+ const store={
+  getItem(k){
+   const own=sessionStorage.getItem(prefix+k);
+   if(own!==null)return own;
+   if(k===career){
+    let kit;
+    try{kit=JSON.parse(live.getItem(k))}catch{}
+    return JSON.stringify({player:kit?.player??1,racket:kit?.racket??0,picked:true})
+   }
+   if(['super10.pounds','super10.sound','super10.music','super10.ambience'].some(name=>k===base+name)){
+    try{return live.getItem(k)}catch{}
+   }
+   return null
+  },
+  setItem:(k,v)=>sessionStorage.setItem(prefix+k,v)
+ };
+ return {active:true,store,route,target}
+})();
+
 const preferences={
  getItem:readCPreference,
- setItem:(key,value)=>localStorage.setItem(storagePrefix+key,value)
+ setItem:(key,value)=>storyTrial.store.setItem(storagePrefix+key,value)
 };
 const $=id=>document.getElementById(id);
 const scoreMarks=document.querySelectorAll('.sideScore i');
@@ -4113,10 +4155,10 @@ if(cNight){
 function readCPreference(key){
  let pair=[1,0];
  try{
-  const own=localStorage.getItem(storagePrefix+key);
+  const own=storyTrial.store.getItem(storagePrefix+key);
   if(own!==null)return own;
   if(key==='super10.career.v1'){
-   const previous=JSON.parse(localStorage.getItem('yujing.ab.roster.v1'));
+   const previous=JSON.parse(storyTrial.store.getItem('yujing.ab.roster.v1'));
    if(Array.isArray(previous)&&previous.length===2&&previous[0]!==previous[1]&&
       previous.every(n=>Number.isInteger(n)&&n>=0&&n<7))pair=previous
   }
@@ -4883,6 +4925,13 @@ function paintCourt(){
 // A portrait viewport is rotated inside the page, including the court, HUD
 // and touch targets. This also works when OS rotation is locked.
 const stage=$('stage');
+if(storyTrial.active){
+ const tag=document.createElement('span');
+ tag.id='trialTag';
+ tag.textContent='全关试玩 · 不计入存档';
+ tag.style.cssText='visibility:visible;position:absolute;z-index:60;top:4px;left:50%;transform:translateX(-50%);pointer-events:none;white-space:nowrap;background:#07182ee0;color:#e1ff74;border-radius:14px;padding:4px 10px;font:600 12px sans-serif';
+ stage.append(tag)
+}
 function layoutGame(){
  const w=innerWidth,h=innerHeight;
  rotated=touchUI&&h>w;
@@ -18387,6 +18436,28 @@ const paintFragment=`
 // group offsets. The full venue, match, and menu keep sharing the vertices.
 function clipNight(T,shell){
  const updates=[],scratch=new T.Vector3();
+ // Test 16 consecutive Morton cells as one box. Only planes that cross
+ // the parent can reject a child. Every bound includes the full triangle
+ // and (for the reflected bank) the maximum moving vertex displacement.
+ const partial=new Array(6);
+ function crossing(box,planes){
+  const a=box.min,b=box.max;
+  let n=0;
+  for(let i=0;i<6;i++){
+   const plane=planes[i],{x,y,z}=plane.normal,d=plane.constant;
+   if(x*(x>0?b.x:a.x)+y*(y>0?b.y:a.y)+z*(z>0?b.z:a.z)+d<0)return -1;
+   if(x*(x>0?a.x:b.x)+y*(y>0?a.y:b.y)+z*(z>0?a.z:b.z)+d<0)partial[n++]=plane
+  }
+  return n
+ }
+ function visible(box,n){
+  const a=box.min,b=box.max;
+  for(let i=0;i<n;i++){
+   const plane=partial[i],{x,y,z}=plane.normal;
+   if(x*(x>0?b.x:a.x)+y*(y>0?b.y:a.y)+z*(z>0?b.z:a.z)+plane.constant<0)return false
+  }
+  return true
+ }
  // Sort spatially within two bands so the back-court preset needs only
  // a few submissions. This reference lens NEVER determines visibility.
  const rear=new T.PerspectiveCamera(45,2.16,.04,80);
@@ -18442,38 +18513,63 @@ function clipNight(T,shell){
   // Keep large off-screen gaps. Merge small ones to cap driver overhead,
   // never discard a visible range. Reuse every group object across cuts.
   const limit=mirror?3:src.index.count<20000?2:7;
-  const runs=Array.from({length:limit+1},()=>({start:0,count:0,materialIndex:0}));
-  updates.push(frustum=>{
+  const blocks=[];
+  for(let start=0;start<cells.length;start+=16){
+   const stop=Math.min(start+16,cells.length),box=new T.Box3();
+   for(let i=start;i<stop;i++)box.union(cells[i].box);
+   blocks.push({start,stop,box})
+  }
+  // Each preset keeps only the latest ranges and matrix. These are CPU
+  // offsets into the original buffers, never a cached frame or texture.
+  const cache=Array.from({length:7},()=>({groups:[],
+   runs:Array.from({length:limit+1},()=>({start:0,count:0,materialIndex:0}))}));
+  updates.push((planes,slot)=>{
+   const {runs,groups}=cache[slot];
+   g.groups=groups;
+   if(!planes)return;
    let n=0,tail=0;
-   for(let i=0;i<cells.length;i++){
-    const c=cells[i];
-    if(!frustum.intersectsBox(c.box))continue;
-    if(!n||c.start-tail>450){
-     const span=runs[n++];span.start=c.start;span.count=c.length;
-     if(n>limit){
-      let best=0,gap=Infinity;
-      for(let j=0;j<n-1;j++){
-       const skipped=runs[j+1].start-runs[j].start-runs[j].count;
-       if(skipped<gap){gap=skipped;best=j}
+   for(let k=0;k<blocks.length;k++){
+    const block=blocks[k],test=crossing(block.box,planes);
+    if(test<0)continue;
+    for(let i=block.start;i<block.stop;i++){
+     const c=cells[i];
+     if(test&&!visible(c.box,test))continue;
+     if(!n||c.start-tail>450){
+      const span=runs[n++];span.start=c.start;span.count=c.length;
+      if(n>limit){
+       let best=0,gap=Infinity;
+       for(let j=0;j<n-1;j++){
+        const skipped=runs[j+1].start-runs[j].start-runs[j].count;
+        if(skipped<gap){gap=skipped;best=j}
+       }
+       const a=runs[best],b=runs[best+1];a.count=b.start+b.count-a.start;
+       for(let j=best+1;j<n-1;j++)runs[j]=runs[j+1];
+       runs[--n]=b
       }
-      const a=runs[best],b=runs[best+1];a.count=b.start+b.count-a.start;
-      for(let j=best+1;j<n-1;j++)runs[j]=runs[j+1];
-      runs[--n]=b
      }
+     // If the whole block is inside, all its indices are consecutive.
+     if(!test)i=block.stop-1;
+     tail=cells[i].end;runs[n-1].count=tail-runs[n-1].start
     }
-    tail=c.end;runs[n-1].count=tail-runs[n-1].start
    }
-   g.groups.length=n;
-   for(let i=0;i<n;i++)g.groups[i]=runs[i]
+   groups.length=n;
+   for(let i=0;i<n;i++)groups[i]=runs[i]
   })
  }
- const frustum=new T.Frustum(),mat=new T.Matrix4(),previous=new T.Matrix4();
+ const frustum=new T.Frustum(),mat=new T.Matrix4(),previous=new Array(7);
+ let active=-1;
  return (_renderer,_scene,camera)=>{
   if(!shell.visible)return;
   mat.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-  if(previous.equals(mat))return;
-  previous.copy(mat);frustum.setFromProjectionMatrix(mat);
-  for(let i=0;i<updates.length;i++)updates[i](frustum)
+  const mode=camera.userData.replayMode,slot=(mode>=1&&mode<=6)?mode:0;
+  const hit=previous[slot]?.equals(mat);
+  if(hit&&active===slot)return;
+  if(!hit){
+   (previous[slot]??=new T.Matrix4()).copy(mat);
+   frustum.setFromProjectionMatrix(mat)
+  }
+  for(let i=0;i<updates.length;i++)updates[i](hit?null:frustum.planes,slot);
+  active=slot
  }
 }
 
@@ -19876,18 +19972,24 @@ function pointTape(rig){
  // All reads are synchronous. Pose, lens and trail sample the same ring
  // up to a dozen times per frame without allocating a tuple per lookup.
  const cursor={p:0,q:0,u:0};
- let count=0,next=0;
+ let count=0,next=0,bracket=-1;
  function stamp(i){return times[i%slots]}
  function frames(t){
-  let lo=Math.max(0,count-slots),hi=count-1;
-  while(hi-lo>1){const m=(hi+lo)>>1;if(stamp(m)<=t)lo=m;else hi=m}
+  // Pose, subjects and the beginning of the shuttle trail usually share a
+  // bracket. Always fall back on a seek, ring wrap or new recording.
+  let lo=bracket,hi=bracket+1;
+  if(lo<Math.max(0,count-slots)||hi>=count||t<stamp(lo)||t>=stamp(hi)){
+   lo=Math.max(0,count-slots);hi=count-1;
+   while(hi-lo>1){const m=(hi+lo)>>1;if(stamp(m)<=t)lo=m;else hi=m}
+   bracket=lo
+  }
   const u=unit((t-stamp(lo))/Math.max(.000001,stamp(hi)-stamp(lo)));
   cursor.p=(lo%slots)*stride;cursor.q=(hi%slots)*stride;cursor.u=u;return cursor
  }
  return {
   get first(){return stamp(Math.max(0,count-slots))},get last(){return stamp(count-1)},get count(){return Math.min(count,slots)},
   get bytes(){return values.byteLength+times.byteLength},
-  clear(){count=next=0},
+  clear(){count=next=0;bracket=-1},
   add(t,force=false){
    if(count&&(t<=stamp(count-1)||!force&&t<next-.001))return;
    // Hold 30 Hz across refresh rates. Insert extra samples at actual contacts.
@@ -19935,7 +20037,8 @@ const campusFilm=(()=>{
  let glint=null,venue=null,loadingWorld=null,session=false,page='',valid=false,failed=false,rig=null,record=null,done=null;
  let last=null,hits=[],pending=null,previousPhase='',contact=false;
  const reel=[];
- let chapter=0;
+ let chapter=0,pressed=-1;
+ let actionLabel='',speedLabel='',durationLabel='',lastProgress=-1;
  let open=false,tour=false,wasPaused=false,playing=true,rateIndex=0,view=0,head=0,prevTime=0,angle=0,pitch=0;
  let imageKey='',drag=null,showTime=0,stamp='';
  const rates=[0,1,.5,.25],dorm=m=>!!dayVenue(m);
@@ -20045,13 +20148,18 @@ const campusFilm=(()=>{
   }
  }
  function selectClip(i){
+  const repeat=last===reel[i]&&chapter===i&&chapters.children[i].getAttribute('aria-pressed')==='true';
   chapter=i;last=reel[i];done=last.tape;head=last.begin;playing=true;
   prevTime=0;angle=pitch=0;imageKey='';drag=null;
+  if(hint.textContent!=='拖动画面可旋转视角')hint.textContent='拖动画面可旋转视角';
+  // Replaying the same chapter only rewinds the clock. Keep the contact
+  // markers and the active chapter element in place.
+  if(repeat){paintControls();return}
+  durationLabel=(last.tail-last.begin).toFixed(2);
   tag.textContent=(last.game?'第'+last.game+'局  ·  ':'')+last.score.join('  –  ')+'   ·   '+last.count+' 拍'+(last.count>last.shots.length?' · 末段':'');
   caption.textContent=last.type+'  ·  '+playerNames[last.kill.side?opponentStyle:playerStyle];
   for(const [k,b] of [...chapters.children].entries())b.setAttribute('aria-pressed',String(k===i));
   marks.innerHTML=last.shots.map(h=>'<i style="left:'+100*unit((h.t-last.begin)/(last.tail-last.begin))+'%" class="'+(h===last.kill?'focus':'')+'"></i>').join('');
-  hint.textContent='拖动画面可旋转视角';
   paintControls()
  }
  function buildChapters(){
@@ -20066,24 +20174,31 @@ const campusFilm=(()=>{
  }
  function select(i,again=false){
   view=i;angle=pitch=0;
-  for(const [k,b] of buttons.entries()){
-   const pressed=String(i===k);
-   if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed)
+  if(pressed<0)for(let k=0;k<buttons.length;k++)buttons[k].setAttribute('aria-pressed',String(i===k));
+  else if(pressed!==i){
+   buttons[pressed].setAttribute('aria-pressed','false');
+   buttons[i].setAttribute('aria-pressed','true')
   }
-  if(again&&!tour&&head>=last.tail-.001){head=last.begin;playing=true}
-  paintControls()
+  pressed=i;
+  // Changing the lens does not change the playback clock or speed.
+  if(again&&!tour&&head>=last.tail-.001){head=last.begin;playing=true;paintControls()}
  }
  function paintControls(){
   const end=!tour&&head>=last.tail-.001;
   const action=end?(chapter+1<reel.length?'下一段':'重播'):playing?'暂停':'播放';
   const speed=rateIndex?rates[rateIndex]+'×':'变速';
-  if(play.textContent!==action)play.textContent=action;
-  if(rate.textContent!==speed)rate.textContent=speed;
+  if(actionLabel!==action)play.textContent=actionLabel=action;
+  if(speedLabel!==speed)rate.textContent=speedLabel=speed;
   if(!tour){
    const t=unit((head-last.begin)/(last.tail-last.begin));
-   slider.value=Math.round(t*1000);slider.style.setProperty('--progress',100*t+'%');
-   const current=(head-last.begin).toFixed(2)+' / '+(last.tail-last.begin).toFixed(2);
-   if(current!==stamp){time.textContent=current;stamp=current}
+   if(t!==lastProgress){
+    slider.value=Math.round(t*1000);slider.style.setProperty('--progress',100*t+'%');lastProgress=t
+   }
+   const current=(head-last.begin).toFixed(2)+' / '+durationLabel;
+   if(current!==stamp){
+    if(time.firstChild)time.firstChild.data=current;else time.textContent=current;
+    stamp=current
+   }
   }
  }
 // Runs in the film controller. Only fetch the earlier mesh on the first
@@ -20304,6 +20419,7 @@ const campusFilm=(()=>{
    const d=min(radius,(5.51-Math.sign(dx)*look.x)/max(.0001,abs(dx)),(11.47-Math.sign(dz)*look.z)/max(.0001,abs(dz)));
    eye.set(dx,sin(alt),dz).multiplyScalar(d).add(look)
   }
+  lens.userData.replayMode=mode;
   lens.position.copy(eye);lens.lookAt(look);
   if(lens.aspect!==aspect||lens.fov!==fov){lens.aspect=aspect;lens.fov=fov;lens.updateProjectionMatrix()}
   // Reserve space for the timeline without clipping the top of a jump.
@@ -20414,7 +20530,7 @@ stage.classList.add('flowing');renderer.domElement.classList.add('courtView');
 let screen=null,match=null,stats=null,pick=null,from='home',tab='声音',timers=[],allowReset=false,ended=null,drill={kind:0,level:1},returnTo=null,first=0,lit=[],group='后场',lessonStep=-1;
 const later=(run,ms)=>timers.push(setTimeout(run,ms));
 const others=()=>roster.filter(i=>i!==career.player);
-const now=()=>min(career.stop,leagueStops.length),done=n=>n<career.stop,allDone=()=>career.stop>leagueStops.length;
+const now=()=>min(career.stop,leagueStops.length),done=n=>!storyTrial.active&&n<career.stop,allDone=()=>career.stop>leagueStops.length;
 const hostOf=n=>{const s=leagueStops[n-1];return s.rival===career.player?s.sub:s.rival};
 const face=(i,size)=>`<img class="face" src="${playerImages[i]}" alt="${people[i].name}" style="--c:${people[i].color};width:${size}px;height:${size}px">`;
 const racketPicture=i=>`<img src="flow/racket${i}.webp" alt="">`;
@@ -20519,7 +20635,7 @@ function opponentFaces(m){
 }
 function startPair(){
  const slot='stop'+match.stop;
- const r={match,player:career.player,racket:career.racket,run:Date.now().toString(36)+Math.random().toString(36).slice(2),
+ const r={match,player:career.player,racket:career.racket,run:(storyTrial.active?'trial-':'')+Date.now().toString(36)+Math.random().toString(36).slice(2),
   scores:[0,0],games:[0,0],server:0,boxes:[[0,1],[2,3]],energy:[1,1,1,1],hits:[0,0,0,0],stats:blank()};
  // Commit the handoff before navigation. On failure the old checkpoint is still playable.
  const next={...career,recent:slot,resume:r,matches:{...career.matches,[slot]:r}};
@@ -20536,6 +20652,7 @@ function enterPair(r){
  }
  const query=new URLSearchParams({story:n,run:r.run,night:0,hints:'off'});
  if(!parkPerf)query.set('perf','0');
+ if(storyTrial.active)query.set('storyTrial',n);
  location.replace('doubles-v5.html?'+query)
 }
 function quickMatch(){
@@ -20644,7 +20761,7 @@ const screens={
   ${league&&(w?s.won:s.lost)?`<p class="quote in" style="--i:1">${storyLine(s,w?'won':'lost',career.player)}</p>`:''}
   <dl class="in" style="--i:1">${[['最长回合',longest],['完美击球',perfects],['杀球得分',sum(stats.winners,'s','single','jump','c')],['最快一拍',stats.fast||0]].map(x=>`<div><dt>${x[0]}</dt><dd class="num">${x[1]}</dd></div>`).join('')}</dl>
   <div class="rows in" style="--i:2">${rows.join('')}</div></div>
-  <div class="foot"><button class="btn" data-go="home">回到首页</button>${w?league?(last?e.first?button('收拍','data-act="champion"'):button('回到故事','data-go="league"'):`<button class="btn" data-act="again">再打一局</button>${button(`去第 ${m.stop+1} 站`,'data-act="onward"')}`):button('再来一场','data-act="again"')
+  <div class="foot"><button class="btn" data-go="home">回到首页</button>${w?league?(last?e.first?button('收拍','data-act="champion"'):button(storyTrial.active?'返回试玩地图':'回到故事','data-go="league"'):`<button class="btn" data-act="again">再打一局</button>${button(`去第 ${m.stop+1} 站`,'data-act="onward"')}`):button('再来一场','data-act="again"')
   :`${e.loss.drill===null?'':'<button class="btn" data-act="fix">练一会儿</button>'}${button('马上再来','data-act="again"')}`}</div>`]
  },
  champion(){
@@ -20746,6 +20863,7 @@ function wipe(run){
 }
 function show(name){
  timers.forEach(clearTimeout);timers=[];
+ if(storyTrial.active)$('trialTag').style.left=name==='result'?'33%':'50%';
  const entering=name!==screen;screen=name;root.hidden=!name;root.dataset.screen=name||'';
  stage.classList.toggle('menu',!!name&&!clearScreens.has(name)&&!(name==='settings'&&from==='pause'));
  stage.classList.toggle('hushed',!!name&&clearScreens.has(name)||name==='settings');
@@ -20772,6 +20890,7 @@ function show(name){
 }
 let playerBeforePick=null;
 function go(name){
+ if(storyTrial.active&&name==='home')name='league';
  if(name==='pick'&&screen!=='pick')playerBeforePick=career.player;
  if(screen==='pick'&&name!=='pick'&&playerBeforePick!==null){
   // Back cancels a preview, including a player who happens to be the rival.
@@ -20878,7 +20997,7 @@ function finish(won){
  const m=match;stats.longest=longest;stats.perfects=perfects;stats.over=true;
  ended={won,loss:lesson()};career.resume=null;edition?.completed(m);
  if(m.mode==='league'){
-  if(won&&m.stop===career.stop){career.stop++;ended.first=true}
+  if(!storyTrial.active&&won&&m.stop===career.stop){career.stop++;ended.first=true}
   if(m.ids)for(const [k,n] of Object.entries(stats.lost))career.lost[k]=(career.lost[k]||0)+n;
  }
  theatre.warm(career.player);theatre.warm(m.rival);save();cue(won?'win':'lose');m.ids?show('result'):later(()=>show('result'),1500)
@@ -21148,6 +21267,7 @@ const edition=(()=>{
   if(screen==='pause'&&line)line.textContent='无法写入本机，关闭页面会丢失进度'
  }
  function repair(){
+  if(storyTrial.active)career.stop=leagueStops.length;
   career.picked=true;
   for(const field of ['moves','lost','matches']){
    if(!career[field]||typeof career[field]!=='object'||Array.isArray(career[field]))career[field]={}
@@ -21259,10 +21379,11 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
  }).join('')}</div>
  <p class="dayTips">赛前可切换原版　·　暂停看帧率　·　赛后点开精彩集锦</p>`];
 
+ acts.toggleTrial=()=>storyTrial.route(!storyTrial.active);
  screens.league=()=>{
   const n=pick??now(),s=leagueStops[n-1],open=n<=now(),won=done(n),r=saved('stop'+n);
   const m=r?.match||leagueMatch(n),o=people[m.rival];
-  return [live('shade-road',n),`${back('美好的一天')}
+  return [live('shade-road',n),`${storyTrial.active?'<button class="back" data-act="toggleTrial">退出试玩 · 返回故事</button>':back('美好的一天')+'<button class="back" style="left:auto;right:48px;color:var(--accent)" data-act="toggleTrial">全关试玩 '+icon('next')+'</button>'}
    <div class="text in"><p class="kicker">第 ${two(n)} 站　/　${s.when}</p>
     <h1 class="title">${s.chapter}</h1><p class="where">${icon('pin')}${s.place}</p><p class="aside">${s.aside}</p>
    </div>
@@ -21271,7 +21392,7 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
     ${r?button('继续　'+scoreText(r),'data-act="resumeStop"'):open?button(won?'重打一场':'赛前准备','data-act="stop"'):`<button class="btn" disabled>${icon('lock')}先赢下第 ${n-1} 站</button>`}
     ${r?'<button class="newStop" data-act="stop">另开一局</button>':''}
    </div>
-   <div class="road">${leagueStops.map((x,i)=>`<button class="${done(i+1)?'done':i+1===now()?'at':'lock'} ${i+1===n?'on':''}" data-stop="${i+1}" aria-label="第 ${i+1} 站，${x.where}，${eventName(saved("stop"+(i+1))?.match||leagueMatch(i+1))}" aria-pressed="${n===i+1}"><i class="num">${done(i+1)?icon('check'):i+1>now()?icon('lock'):i+1}</i><span>${x.short}${(saved("stop"+(i+1))?.match||leagueMatch(i+1)).ids?' · 双':''}</span></button>`).join('')}</div>`]
+   <div class="road">${leagueStops.map((x,i)=>`<button class="${done(i+1)?'done':storyTrial.active?'':i+1===now()?'at':'lock'} ${i+1===n?'on':''}" data-stop="${i+1}" aria-label="第 ${i+1} 站，${x.where}，${eventName(saved("stop"+(i+1))?.match||leagueMatch(i+1))}" aria-pressed="${n===i+1}"><i class="num">${done(i+1)?icon('check'):i+1>now()?icon('lock'):i+1}</i><span>${x.short}${(saved("stop"+(i+1))?.match||leagueMatch(i+1)).ids?' · 双':''}</span></button>`).join('')}</div>`]
  };
  stagings.league=()=>{
   const n=pick??now(),id=saved('stop'+n)?.match.rival??hostOf(n);
@@ -21346,7 +21467,9 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
  const result=screens.result;
  screens.result=()=>{
   const [bg,html]=result();
-  const extra=match.demo?`<button class="btn" data-go="arena">换球场</button>`:match.mode===`league`?'<button class="btn" data-go="league">故事地图</button>':'<button class="btn" data-go="quick">换对手</button>';
+  const extra=match.demo?`<button class="btn" data-go="arena">换球场</button>`:match.mode===`league`?'<button class="btn" data-go="league">'+(storyTrial.active?'试玩地图':'故事地图')+'</button>':'<button class="btn" data-go="quick">换对手</button>';
+  if(storyTrial.active&&ended.won&&match.stop===leagueStops.length)
+   return [bg,html.replace('<button class="btn" data-go="home">回到首页</button>','<button class="btn" data-act="again">再打一局</button>')];
   const replace=match.mode==='quick'||!ended.won||match.stop<leagueStops.length;
   return [bg,replace?html.replace('<button class="btn" data-go="home">回到首页</button>',extra):html]
  };
@@ -21398,8 +21521,8 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
  const originalPause=screens.pause;
  screens.pause=()=>{
   const [bg,html]=originalPause();
-  const hint=match?.demo?'自由试打，退出后不保留本场比分':root.dataset.unsaved?'进度只能保留到关闭页面':state==='live'||state==='serve'?'保存当前比分，回来后本分重发':'比分已保存在本机';
-  return [bg,html.replace('退出后比分会留着，回来接着打',hint).replace('>退出<',match?.demo?'>退出试打<':training(match)?'>回到首页<':'>保存并退出<')]
+  const hint=storyTrial.active?'仅在本次试玩中保留比分，退出试玩后清除':match?.demo?'自由试打，退出后不保留本场比分':root.dataset.unsaved?'进度只能保留到关闭页面':state==='live'||state==='serve'?'保存当前比分，回来后本分重发':'比分已保存在本机';
+  return [bg,html.replace('退出后比分会留着，回来接着打',hint).replace('>退出<',storyTrial.active?'>返回试玩地图<':match?.demo?'>退出试打<':training(match)?'>回到首页<':'>保存并退出<')]
  };
  const originalSettings=screens.settings;
  screens.settings=()=>{
@@ -21459,9 +21582,18 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
  function open(){
   repair();
   const query=new URLSearchParams(location.search);
+  if(storyTrial.active&&query.get('from')!=='story'){
+   if(storyTrial.target)choose(leagueMatch(storyTrial.target));
+   else{const n=Number(query.get("pick"));pick=leagueStops[n-1]?n:9;show('league')}
+   return
+  }
   if(query.get('from')==='story'){
    const n=Number(query.get('pick')),r=saved('stop'+n);
-   history.replaceState(null,'',location.pathname+(parkPerf?'':'?perf=0'));
+   if(storyTrial.active){
+    const q=new URLSearchParams({storyTrial:'all',pick:n});
+    if(!parkPerf)q.set('perf','0');
+    history.replaceState(null,'','?'+q)
+   }else history.replaceState(null,'',location.pathname+(parkPerf?'':'?perf=0'));
    if(r?.match.ids&&r.run===query.get('run')&&storyResult(n,r.scores)){resumeSlot('stop'+n);return}
    pick=leagueStops[n-1]?n:now();show('league');return
   }
@@ -21469,6 +21601,7 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
   if(query.has('from')||pairs)history.replaceState(null,'',location.pathname);
   const n=Number(query.get('stop'));
   if(n===1||n===6||n===10){tryCourt(n);return}
+  if(query.get('mode')==='league'){go('league');return}
   if(query.get('mode')==='quick'){go('quick');return}
   if(query.get('mode')==='rackets'){go('rackets');return}
   go(pairs?'pairs':query.get('mode')==='arena'?'arena':'home')

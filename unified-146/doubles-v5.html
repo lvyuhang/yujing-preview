@@ -3935,9 +3935,51 @@ return wear
 ;
 const pairPreference=key=>
   (['super10.sound','super10.ambience','super10.music','super10.pounds'].includes(key)?'yujing.unified146.v1.':storagePrefix)+key;
+// Installed before preferences on both pages. Never lend the real career
+// object to the trial, including on a fresh visit directly to a later stop.
+const storyTrial=(()=>{
+ const query=new URLSearchParams(location.search),value=query.get('storyTrial');
+ const target=/^([1-9]|10)$/.test(value)?Number(value):0;
+ const active=value==='all'||target||query.get('run')?.startsWith('trial-');
+ const prefix='yujing.storyTrial.146.',base='yujing.unified146.v1.',career=base+'super10.career.v1';
+ function clear(){
+  try{
+   for(let i=sessionStorage.length-1;i>=0;i--){
+    const key=sessionStorage.key(i);
+    if(key?.startsWith(prefix))sessionStorage.removeItem(key)
+   }
+  }catch{}
+ }
+ function route(enter){
+  clear();
+  const q=new URLSearchParams(enter?{storyTrial:'all'}:{mode:'league'});
+  if(query.get('perf')==='0')q.set('perf','0');
+  location.replace(location.pathname+'?'+q)
+ }
+ const live={getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)};
+ if(!active)return {active:false,store:live,route};
+ const store={
+  getItem(k){
+   const own=sessionStorage.getItem(prefix+k);
+   if(own!==null)return own;
+   if(k===career){
+    let kit;
+    try{kit=JSON.parse(live.getItem(k))}catch{}
+    return JSON.stringify({player:kit?.player??1,racket:kit?.racket??0,picked:true})
+   }
+   if(['super10.pounds','super10.sound','super10.music','super10.ambience'].some(name=>k===base+name)){
+    try{return live.getItem(k)}catch{}
+   }
+   return null
+  },
+  setItem:(k,v)=>sessionStorage.setItem(prefix+k,v)
+ };
+ return {active:true,store,route,target}
+})();
+
 const preferences={
- getItem:key=>localStorage.getItem(pairPreference(key)),
- setItem:(key,value)=>localStorage.setItem(pairPreference(key),value)
+ getItem:key=>storyTrial.store.getItem(pairPreference(key)),
+ setItem:(key,value)=>storyTrial.store.setItem(pairPreference(key),value)
 };
 const $=id=>document.getElementById(id);
 const scoreMarks=document.querySelectorAll('.sideScore i');
@@ -4707,6 +4749,13 @@ function paintCourt(){
 // A portrait viewport is rotated inside the page, including the court, HUD
 // and touch targets. This also works when OS rotation is locked.
 const stage=$('stage');
+if(storyTrial.active){
+ const tag=document.createElement('span');
+ tag.id='trialTag';
+ tag.textContent='全关试玩 · 不计入存档';
+ tag.style.cssText='visibility:visible;position:absolute;z-index:60;top:4px;left:50%;transform:translateX(-50%);pointer-events:none;white-space:nowrap;background:#07182ee0;color:#e1ff74;border-radius:14px;padding:4px 10px;font:600 12px sans-serif';
+ stage.append(tag)
+}
 function layoutGame(){
  const w=innerWidth,h=innerHeight;
  rotated=touchUI&&h>w;
@@ -16644,6 +16693,28 @@ const paintFragment=`
 // group offsets. The full venue, match, and menu keep sharing the vertices.
 function clipNight(T,shell){
  const updates=[],scratch=new T.Vector3();
+ // Test 16 consecutive Morton cells as one box. Only planes that cross
+ // the parent can reject a child. Every bound includes the full triangle
+ // and (for the reflected bank) the maximum moving vertex displacement.
+ const partial=new Array(6);
+ function crossing(box,planes){
+  const a=box.min,b=box.max;
+  let n=0;
+  for(let i=0;i<6;i++){
+   const plane=planes[i],{x,y,z}=plane.normal,d=plane.constant;
+   if(x*(x>0?b.x:a.x)+y*(y>0?b.y:a.y)+z*(z>0?b.z:a.z)+d<0)return -1;
+   if(x*(x>0?a.x:b.x)+y*(y>0?a.y:b.y)+z*(z>0?a.z:b.z)+d<0)partial[n++]=plane
+  }
+  return n
+ }
+ function visible(box,n){
+  const a=box.min,b=box.max;
+  for(let i=0;i<n;i++){
+   const plane=partial[i],{x,y,z}=plane.normal;
+   if(x*(x>0?b.x:a.x)+y*(y>0?b.y:a.y)+z*(z>0?b.z:a.z)+plane.constant<0)return false
+  }
+  return true
+ }
  // Sort spatially within two bands so the back-court preset needs only
  // a few submissions. This reference lens NEVER determines visibility.
  const rear=new T.PerspectiveCamera(45,2.16,.04,80);
@@ -16699,38 +16770,63 @@ function clipNight(T,shell){
   // Keep large off-screen gaps. Merge small ones to cap driver overhead,
   // never discard a visible range. Reuse every group object across cuts.
   const limit=mirror?3:src.index.count<20000?2:7;
-  const runs=Array.from({length:limit+1},()=>({start:0,count:0,materialIndex:0}));
-  updates.push(frustum=>{
+  const blocks=[];
+  for(let start=0;start<cells.length;start+=16){
+   const stop=Math.min(start+16,cells.length),box=new T.Box3();
+   for(let i=start;i<stop;i++)box.union(cells[i].box);
+   blocks.push({start,stop,box})
+  }
+  // Each preset keeps only the latest ranges and matrix. These are CPU
+  // offsets into the original buffers, never a cached frame or texture.
+  const cache=Array.from({length:7},()=>({groups:[],
+   runs:Array.from({length:limit+1},()=>({start:0,count:0,materialIndex:0}))}));
+  updates.push((planes,slot)=>{
+   const {runs,groups}=cache[slot];
+   g.groups=groups;
+   if(!planes)return;
    let n=0,tail=0;
-   for(let i=0;i<cells.length;i++){
-    const c=cells[i];
-    if(!frustum.intersectsBox(c.box))continue;
-    if(!n||c.start-tail>450){
-     const span=runs[n++];span.start=c.start;span.count=c.length;
-     if(n>limit){
-      let best=0,gap=Infinity;
-      for(let j=0;j<n-1;j++){
-       const skipped=runs[j+1].start-runs[j].start-runs[j].count;
-       if(skipped<gap){gap=skipped;best=j}
+   for(let k=0;k<blocks.length;k++){
+    const block=blocks[k],test=crossing(block.box,planes);
+    if(test<0)continue;
+    for(let i=block.start;i<block.stop;i++){
+     const c=cells[i];
+     if(test&&!visible(c.box,test))continue;
+     if(!n||c.start-tail>450){
+      const span=runs[n++];span.start=c.start;span.count=c.length;
+      if(n>limit){
+       let best=0,gap=Infinity;
+       for(let j=0;j<n-1;j++){
+        const skipped=runs[j+1].start-runs[j].start-runs[j].count;
+        if(skipped<gap){gap=skipped;best=j}
+       }
+       const a=runs[best],b=runs[best+1];a.count=b.start+b.count-a.start;
+       for(let j=best+1;j<n-1;j++)runs[j]=runs[j+1];
+       runs[--n]=b
       }
-      const a=runs[best],b=runs[best+1];a.count=b.start+b.count-a.start;
-      for(let j=best+1;j<n-1;j++)runs[j]=runs[j+1];
-      runs[--n]=b
      }
+     // If the whole block is inside, all its indices are consecutive.
+     if(!test)i=block.stop-1;
+     tail=cells[i].end;runs[n-1].count=tail-runs[n-1].start
     }
-    tail=c.end;runs[n-1].count=tail-runs[n-1].start
    }
-   g.groups.length=n;
-   for(let i=0;i<n;i++)g.groups[i]=runs[i]
+   groups.length=n;
+   for(let i=0;i<n;i++)groups[i]=runs[i]
   })
  }
- const frustum=new T.Frustum(),mat=new T.Matrix4(),previous=new T.Matrix4();
+ const frustum=new T.Frustum(),mat=new T.Matrix4(),previous=new Array(7);
+ let active=-1;
  return (_renderer,_scene,camera)=>{
   if(!shell.visible)return;
   mat.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-  if(previous.equals(mat))return;
-  previous.copy(mat);frustum.setFromProjectionMatrix(mat);
-  for(let i=0;i<updates.length;i++)updates[i](frustum)
+  const mode=camera.userData.replayMode,slot=(mode>=1&&mode<=6)?mode:0;
+  const hit=previous[slot]?.equals(mat);
+  if(hit&&active===slot)return;
+  if(!hit){
+   (previous[slot]??=new T.Matrix4()).copy(mat);
+   frustum.setFromProjectionMatrix(mat)
+  }
+  for(let i=0;i<updates.length;i++)updates[i](hit?null:frustum.planes,slot);
+  active=slot
  }
 }
 
@@ -17927,7 +18023,7 @@ const storyPair=(()=>{
  const stop=Number(duoParams.get('story')),slot='stop'+stop,run=duoParams.get('run');
  const key='yujing.unified146.v1.super10.career.v1';
  function read(){
-  const c=JSON.parse(localStorage.getItem(key));
+  const c=JSON.parse(storyTrial.store.getItem(key));
   const r=c?.matches?.[slot];
   return c?.stop>=stop&&r?.run===run&&r.match.stop===stop&&validPair(r)?c:null
  }
@@ -17935,6 +18031,7 @@ const storyPair=(()=>{
   storyAI.set(0,0);
   const q=new URLSearchParams({from:'story',pick:stop,run});
   if(!parkPerf)q.set('perf','0');
+  if(storyTrial.active)q.set('storyTrial','all');
   location.replace('./?'+q)
  }
  const record=read()?.matches[slot];
@@ -17944,7 +18041,7 @@ const storyPair=(()=>{
  function begin(){
   storyAI.set(stop,match.level);
   document.title='羽境 · 第 '+stop+' 站 · '+venue.place+'双打';
-  $('pairExit').textContent='保存并回地图';
+  $('pairExit').textContent=storyTrial.active?'返回试玩地图':'保存并回地图';
   $('pairLeave').textContent='查看结算';
   $('duoModes').style.display='none';
   const option=$('duoPause').querySelector('p:last-of-type');
@@ -17971,7 +18068,7 @@ const storyPair=(()=>{
    Object.assign(stats,{longest,perfects});
    Object.assign(record,{scores,server,boxes:duo.game.boxes,hits:duo.stats,energy});
    c.matches[slot]=c.resume=record;c.recent=slot;
-   localStorage.setItem(key,JSON.stringify(c));played={}
+   storyTrial.store.setItem(key,JSON.stringify(c));played={}
   }catch{
    openPanel('进度未保存，请检查存储后重试');
    $('pairBack').onclick=()=>{if(persist()){if(state==='end')leave();else resume(false)}};
@@ -19175,18 +19272,24 @@ function pointTape(rig){
  // All reads are synchronous. Pose, lens and trail sample the same ring
  // up to a dozen times per frame without allocating a tuple per lookup.
  const cursor={p:0,q:0,u:0};
- let count=0,next=0;
+ let count=0,next=0,bracket=-1;
  function stamp(i){return times[i%slots]}
  function frames(t){
-  let lo=Math.max(0,count-slots),hi=count-1;
-  while(hi-lo>1){const m=(hi+lo)>>1;if(stamp(m)<=t)lo=m;else hi=m}
+  // Pose, subjects and the beginning of the shuttle trail usually share a
+  // bracket. Always fall back on a seek, ring wrap or new recording.
+  let lo=bracket,hi=bracket+1;
+  if(lo<Math.max(0,count-slots)||hi>=count||t<stamp(lo)||t>=stamp(hi)){
+   lo=Math.max(0,count-slots);hi=count-1;
+   while(hi-lo>1){const m=(hi+lo)>>1;if(stamp(m)<=t)lo=m;else hi=m}
+   bracket=lo
+  }
   const u=unit((t-stamp(lo))/Math.max(.000001,stamp(hi)-stamp(lo)));
   cursor.p=(lo%slots)*stride;cursor.q=(hi%slots)*stride;cursor.u=u;return cursor
  }
  return {
   get first(){return stamp(Math.max(0,count-slots))},get last(){return stamp(count-1)},get count(){return Math.min(count,slots)},
   get bytes(){return values.byteLength+times.byteLength},
-  clear(){count=next=0},
+  clear(){count=next=0;bracket=-1},
   add(t,force=false){
    if(count&&(t<=stamp(count-1)||!force&&t<next-.001))return;
    // Hold 30 Hz across refresh rates. Insert extra samples at actual contacts.
@@ -19234,7 +19337,8 @@ const campusFilm=(()=>{
  let glint=null,venue=null,loadingWorld=null,session=false,page='',valid=false,failed=false,rig=null,record=null,done=null;
  let last=null,hits=[],pending=null,previousPhase='',contact=false;
  const reel=[];
- let chapter=0;
+ let chapter=0,pressed=-1;
+ let actionLabel='',speedLabel='',durationLabel='',lastProgress=-1;
  let open=false,tour=false,wasPaused=false,playing=true,rateIndex=0,view=0,head=0,prevTime=0,angle=0,pitch=0;
  let imageKey='',drag=null,showTime=0,stamp='';
  const rates=[0,1,.5,.25],dorm=m=>!!dayVenue(m);
@@ -19344,13 +19448,18 @@ const campusFilm=(()=>{
   }
  }
  function selectClip(i){
+  const repeat=last===reel[i]&&chapter===i&&chapters.children[i].getAttribute('aria-pressed')==='true';
   chapter=i;last=reel[i];done=last.tape;head=last.begin;playing=true;
   prevTime=0;angle=pitch=0;imageKey='';drag=null;
+  if(hint.textContent!=='拖动画面可旋转视角')hint.textContent='拖动画面可旋转视角';
+  // Replaying the same chapter only rewinds the clock. Keep the contact
+  // markers and the active chapter element in place.
+  if(repeat){paintControls();return}
+  durationLabel=(last.tail-last.begin).toFixed(2);
   tag.textContent=(last.game?'第'+last.game+'局  ·  ':'')+last.score.join('  –  ')+'   ·   '+last.count+' 拍'+(last.count>last.shots.length?' · 末段':'');
   caption.textContent=last.type+'  ·  '+playerNames[duo.ids[last.kill.seat]];
   for(const [k,b] of [...chapters.children].entries())b.setAttribute('aria-pressed',String(k===i));
   marks.innerHTML=last.shots.map(h=>'<i style="left:'+100*unit((h.t-last.begin)/(last.tail-last.begin))+'%" class="'+(h===last.kill?'focus':'')+'"></i>').join('');
-  hint.textContent='拖动画面可旋转视角';
   paintControls()
  }
  function buildChapters(){
@@ -19365,24 +19474,31 @@ const campusFilm=(()=>{
  }
  function select(i,again=false){
   view=i;angle=pitch=0;
-  for(const [k,b] of buttons.entries()){
-   const pressed=String(i===k);
-   if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed)
+  if(pressed<0)for(let k=0;k<buttons.length;k++)buttons[k].setAttribute('aria-pressed',String(i===k));
+  else if(pressed!==i){
+   buttons[pressed].setAttribute('aria-pressed','false');
+   buttons[i].setAttribute('aria-pressed','true')
   }
-  if(again&&!tour&&head>=last.tail-.001){head=last.begin;playing=true}
-  paintControls()
+  pressed=i;
+  // Changing the lens does not change the playback clock or speed.
+  if(again&&!tour&&head>=last.tail-.001){head=last.begin;playing=true;paintControls()}
  }
  function paintControls(){
   const end=!tour&&head>=last.tail-.001;
   const action=end?(chapter+1<reel.length?'下一段':'重播'):playing?'暂停':'播放';
   const speed=rateIndex?rates[rateIndex]+'×':'变速';
-  if(play.textContent!==action)play.textContent=action;
-  if(rate.textContent!==speed)rate.textContent=speed;
+  if(actionLabel!==action)play.textContent=actionLabel=action;
+  if(speedLabel!==speed)rate.textContent=speedLabel=speed;
   if(!tour){
    const t=unit((head-last.begin)/(last.tail-last.begin));
-   slider.value=Math.round(t*1000);slider.style.setProperty('--progress',100*t+'%');
-   const current=(head-last.begin).toFixed(2)+' / '+(last.tail-last.begin).toFixed(2);
-   if(current!==stamp){time.textContent=current;stamp=current}
+   if(t!==lastProgress){
+    slider.value=Math.round(t*1000);slider.style.setProperty('--progress',100*t+'%');lastProgress=t
+   }
+   const current=(head-last.begin).toFixed(2)+' / '+durationLabel;
+   if(current!==stamp){
+    if(time.firstChild)time.firstChild.data=current;else time.textContent=current;
+    stamp=current
+   }
   }
  }
 // Runs in the film controller. Only fetch the earlier mesh on the first
@@ -19605,6 +19721,7 @@ const campusFilm=(()=>{
    const d=min(radius,(5.51-Math.sign(dx)*look.x)/max(.0001,abs(dx)),(11.47-Math.sign(dz)*look.z)/max(.0001,abs(dz)));
    eye.set(dx,sin(alt),dz).multiplyScalar(d).add(look)
   }
+  lens.userData.replayMode=mode;
   lens.position.copy(eye);lens.lookAt(look);
   if(lens.aspect!==aspect||lens.fov!==fov){lens.aspect=aspect;lens.fov=fov;lens.updateProjectionMatrix()}
   // Reserve space for the timeline without clipping the top of a jump.
