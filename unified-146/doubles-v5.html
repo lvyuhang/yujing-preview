@@ -257,7 +257,7 @@ display:grid;font-size:12px;line-height:1.3;backdrop-filter:none;pointer-events:
 
 </style>
 <style>#stage.mobile{--lane:clamp(142px,min(calc(var(--gw)*.216),calc(var(--gh)*.49)),224px);--edgeR:max(12px,var(--r),calc(var(--gw)*.02))}
-#stage.mobile #serveWrap,.mobile[data-phase=serve] .hitPad,.mobile.receiving[data-phase=ready] .hitPad{display:none}
+#stage.mobile #serveWrap{display:none}
 #stage.mobile #phonePads .hitPad{
  --light:#ffddaa;--tone:#ff9455;--base:#a13b19;--deep:#482338;
  bottom:calc(var(--bottom) + var(--lane)*.025);right:calc(var(--edgeR) + var(--lane)*.025);
@@ -1018,8 +1018,8 @@ h2.back{left:48px}
 
 #stage.mobile :is(#board,#location,#padHint,#intro,#readout,#brand,#mobileMode,#mode,#updates,#wide,#message,#phoneRig){display:none!important}
 #stage.mobile #tools #mode{display:none!important}
-#stage.mobile.watch #phonePads,#stage.mobile.watch #tactics,#stage.mobile.auto-service #phonePads .hitPad{display:none!important}
-#stage.mobile:not(.my-turn)[data-phase=live] #phonePads .hitPad{opacity:.34;pointer-events:none}
+#stage.mobile.watch #phonePads,#stage.mobile.watch #tactics{display:none!important}
+#stage.mobile:not(.my-turn)[data-phase=live] #phonePads .hitPad:not(.pressed){opacity:.64}
 #stage.mobile #tools{z-index:12}
 #stage.mobile #tools button{width:34px;height:34px}
 #stage.mobile #grade{top:calc(var(--top) + 162px);max-width:185px}
@@ -4830,6 +4830,8 @@ function releasePrepared(commit){
  else b.released=true
 }
 function receivePad(f){
+ if(waitingAim)return resumePad();
+ if(padPick)applyPadPick(f);
  const b=preHit;
  if(!b)return;
  // Never carry a tap into a partner's turn, a handoff or another rally.
@@ -4841,7 +4843,7 @@ function receivePad(f){
  preHit=null;
  const origin=f.recommended[b.mode].clone();
  Object.assign(strokeTouch,{id:b.id,feed:f,origin,cursor:origin.clone(),choice:null});
- hold(f,()=>endAim(true),b.from.x,b.from.y);
+ hold(f,autoPad,b.from.x,b.from.y);
  moveAim(b.last);
  if(b.released)endAim(true)
 }
@@ -5010,11 +5012,105 @@ function assistTarget(point){
  point.z=mix(point.z,z,weight)
 }
 const touchPress=t=>({force:t.force||0,radius:sqrt(max(0,(t.radiusX||0)*(t.radiusY||t.radiusX||0)))});
+// A physical pad can outlive the stroke. Only attach its charge and command
+// when this player owns a playable incoming shuttle.
+let waitingAim=null,padPick=null;
+const ownService=()=>state==='ready'&&(typeof duo==='undefined'?!server:duoHumanServe());
+function parkAim(e,mode){
+ preHit=null;
+ const id=e.pointerId,button=e.currentTarget,from=screenPoint(e);
+ const target=state==='live'&&shot.incoming&&pending?.stroke?.target;
+ const origin=target?target.clone():v(0,.04,mode?-3.65:-4.7);
+ Object.assign(strokeTouch,{id,button,mode,from,origin,cursor:origin.clone(),direct:false,feed:null,choice:null});
+ const outgoing=state==='live'&&!shot.incoming&&shot.canReach&&!shot.netFault&&!shot.left;
+ const left=outgoing?(shot.contact-shot.elapsed)/feedClock(shot):Infinity;
+ const buffered=(left>=0||shot?.contactRetry)&&left<=preHitWindow;
+ waitingAim={since:holdClock(),spent:false,buffered,clockStart:clock};
+ e.preventDefault();armAudio();button.setPointerCapture(id);button.classList.add('pressed');
+ moveAim(e)
+}
+function followPad(e){
+ const w=waitingAim;
+ w.last=strokeTouch.last;
+ const p=screenPoint(e),a=strokeTouch;
+ if(Math.hypot(p.x-a.from.x,p.y-a.from.y)>3)w.dragged=true;
+ // Once the swing has started, keep its kind, timing and power. Only
+ // redirect the target until userImpact samples it, never after launch.
+ if(state==='live'&&shot.incoming&&pending?.stroke){
+  if(w.dragged){
+   if(w.edit!==pending){w.edit=pending;w.original=pending.stroke.target.clone()}
+   pending.stroke.target.copy(phoneAim);
+   w.spent=true;w.at=p
+  }
+ }else if(w.spent&&Math.hypot(p.x-w.at.x,p.y-w.at.y)>3)w.spent=false;
+ resumePad()
+}
+function resumePad(){
+ const w=waitingAim,a=strokeTouch;
+ if(!w||w.spent||!activeShot()||shot.netFault||shot.left||!shot.recommended)return;
+ if(!w.dragged&&holdClock()-w.since<.16){
+  if(!w.buffered)return;
+  a.origin=shot.recommended[a.mode].clone();a.cursor=a.origin.clone()
+ }
+ waitingAim=null;
+ if(shot.queued){shot.queued=null;shot.retarget=true}
+ a.feed=shot;
+ hold(shot,autoPad,a.from.x,a.from.y);
+ moveAim(w.last)
+}
+function autoPad(){
+ const a=strokeTouch;
+ if(a.id===null||a.id<0||a.direct||a.last?.pointerType!=='touch'||training)return endAim(true);
+ const saved={...a},point=phoneAim.clone(),last=a.last;
+ endAim(true);
+ if(state!=='live'||paused||!last)return;
+ // Auto contact consumes this intent only once. The same finger can
+ // fine-tune the pending target, or drag again to arm the next return.
+ Object.assign(a,saved,{feed:null,choice:null,cursor:point.clone()});
+ phoneAim=point;
+ waitingAim={last,at:screenPoint(last),spent:true,since:holdClock()};
+ a.button.classList.add('pressed')
+}
+// A deliberate drag released early is good for one incoming shuttle only.
+// A short tap outside the usual pre-hit window or a spent hold leaves nothing.
+function applyPadPick(f){
+ if(!f.incoming)return;
+ const {mode,target}=padPick;
+ padPick=null;
+ if(!activeShot()||f.netFault||f.left)return;
+ const k=phoneChoice(f,mode,target).key;
+ f.queued={mode,k,target,lead:attackLead(f,k),charge:0}
+}
+function finishParkedPad(commit){
+ const a=strokeTouch,w=waitingAim;
+ if(!commit&&w.edit&&pending===w.edit)pending.stroke.target.copy(w.original);
+ // A stationary finger must not start a series of automatic returns.
+ // A deliberate release on the next playable ball is still an input.
+ if(commit&&w.spent&&activeShot()&&!shot.left&&!shot.netFault){
+  w.spent=false;w.dragged=true;
+  resumePad();
+  if(!waitingAim)return endAim(true)
+ }
+ // For a short tap keep the original receivePad time check and target.
+ if(commit&&!paused&&w.buffered&&state==='live'&&!shot.incoming&&holdClock()-w.since<.16){
+  preHit={id:a.id,button:a.button,from:a.from,mode:a.mode,at:w.clockStart,last:w.last,released:true}
+ }
+ if(commit&&!paused&&w.dragged&&!w.spent&&holdClock()-w.since>=.16&&
+    !(state==='live'&&shot.incoming)){
+  padPick={mode:a.mode,target:phoneAim.clone()}
+ }
+ waitingAim=null;phoneAim=null;
+ a.button.classList.remove('pressed');
+ for(const name of ['--mx','--my'])a.button.style.removeProperty(name);
+ a.id=a.feed=a.choice=a.cursor=a.last=null
+}
+
 function moveAim(e){
  const a=strokeTouch;
  if(a.id!==e.pointerId)return;
+ if(!a.direct&&a.id>=0)a.last={pointerType:e.pointerType,pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY};
  if(preHit){
-  preHit.last={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY};return
+  preHit.last={pointerType:e.pointerType,pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY};return
  }
  const pos=screenPoint(e);
  dragPress(pos.x,pos.y);
@@ -5023,25 +5119,29 @@ function moveAim(e){
  const radius=clamp(viewH*.08,24,34);
  const axis=offset=>Math.sign(offset)*unit((abs(offset)-3)/radius);
  let tx=a.origin.x+axis(x)*4.7,tz=a.origin.z+axis(y)*6.3;
- if(state==='ready'){
+ if(state==='ready'&&!waitingAim){
   const side=training?1:serveSide();
   tx=-side*clamp(-side*tx,.12,2.98);
   tz=a.mode?clamp(tz,-5.90,-3.5):clamp(tz,-3.3,-2.06)
  }
  phoneAim=v(clamp(tx,-2.99,2.99),.04,clamp(tz,-6.56,-.28));
- if(a.feed){
+ if(a.feed||waitingAim){
   // Fade in magnetic pull beyond the dead zone.
   const pull=phoneAim.clone();
   assistTarget(pull);
   phoneAim.lerp(pull,ease((Math.hypot(axis(x),axis(y)))/.15));
+ }
+ if(a.feed){
   a.choice=phoneChoice(a.feed,a.mode,phoneAim,a.choice);
   heldShot(a.choice.key,a.mode,phoneAim);
   a.button.lastElementChild.textContent=phoneShotLabel(a.feed,a.choice.key)
  }
+ if(waitingAim)followPad(e);
  a.button.style.setProperty('--mx',axis(x)*6+'px');
  a.button.style.setProperty('--my',axis(y)*6+'px')
 }
 function endAim(commit){
+ if(waitingAim)return finishParkedPad(commit);
  if(preHit)return releasePrepared(commit);
  const a=strokeTouch;
  if(a.id===null)return;
@@ -5069,6 +5169,11 @@ function endAim(commit){
  }
 }
 function beginAim(e,mode,direct){
+ if(strokeTouch.id===null&&!paused)padPick=null;
+ if(!direct&&e.pointerType==='touch'&&!paused&&!training&&strokeTouch.id===null&&
+    (typeof duo==='undefined'||!duo.watch)&&['ready','serve','live'].includes(state)&&!ownService()&&!activeShot()){
+  return parkAim(e,mode)
+ }
  if(!direct&&state==='live'&&!shot.incoming)return preparePad(e,mode);
  if((state==='ready'&&!duoHumanServe())||paused||strokeTouch.id!==null||(state!=='ready'&&!activeShot()))return;
  e.preventDefault();armAudio();
@@ -5085,7 +5190,7 @@ function beginAim(e,mode,direct){
  if(!direct)strokeTouch.cursor=origin.clone();
  if(e.pointerId>=0)button.setPointerCapture(e.pointerId);
  if(!direct)button.classList.add('pressed');
- hold(feed,()=>endAim(true),strokeTouch.from.x,strokeTouch.from.y);
+ hold(feed,autoPad,strokeTouch.from.x,strokeTouch.from.y);
  if(e.force||e.radiusX)feelPress(touchPress(e));
  moveAim(e)
 }
@@ -5093,9 +5198,11 @@ function phonePhase(s){
  stage.dataset.phase=s;
  if(!touchUI)return;
  stage.classList.toggle('receiving',!!server);
- const serving=s==='ready'&&!server;
+ const serving=s==='ready'&&duoHumanServe();
  $('attack').firstElementChild.textContent=serving?'正手\n发高远球':'进攻';
  $('control').firstElementChild.textContent=serving?'反手\n发小球':'控球';
+ if(s==='point'||s==='ready'||s==='end')padPick=null;
+ if(waitingAim&&(s==='serve'||s==='live'))return;
  if(!preHit||s!=='live'||!shot?.incoming)endAim(false);
  if(s!=='live'||shot?.incoming)phoneAim=null;
  if(s==='ready'||s==='point'||s==='end')resetStick();
@@ -7045,7 +7152,7 @@ function showAimSpots(dt){
  for(const {spot} of aimSpots)spot.visible=false;
  if(!touchUI)return;
  const held=strokeTouch.id!==null;
- if(!activeShot()&&!(held&&state==='ready'&&!server))return;
+ if(!waitingAim&&!activeShot()&&!(held&&ownService()))return;
  for(let i=0;i<2;i++){
   if(held?strokeTouch.mode!==i:shot.queued&&shot.queued.mode!==i)continue;
   let target=held?phoneAim:shot.queued?.target||shot.recommended[i];
@@ -7055,21 +7162,21 @@ function showAimSpots(dt){
    target=cursor.lerp(target,1-exp(-(dt||1/60)*78))
   }
   const {spot,rim,dot,fill}=aimSpots[i];
-  const zone=landingZone(shot,i,target,held);
-  const color=held&&state==='ready'&&!training&&serveFault(target)||zone.risky?0xff6249:i?0xffc178:0x72ffdf;
+  const zone=landingZone(waitingAim?null:shot,i,target,held);
+  const color=held&&ownService()&&!training&&serveFault(target)||zone.risky?0xff6249:i?0xffc178:0x72ffdf;
   for(const mesh of [rim,dot,fill])mesh.material.color.setHex(color);
   rim.scale.setScalar(zone.size);fill.scale.setScalar(zone.size);
   spot.position.set(target.x,.006,zone.z);spot.visible=true
  }
 }
 function drawAim(scale,dt){
- if(state!=='ready'&&!activeShot())return;
+ if(!waitingAim&&state!=='ready'&&!activeShot())return;
  if(touchUI&&strokeTouch.id===null)return;
- if(server&&(state==='ready'||state==='serve'))return;
- const service=state==='ready'&&!training;
- let aiming=state==='ready'||activeShot();
+ if(!waitingAim&&server&&(state==='ready'||state==='serve'))return;
+ const service=ownService()&&!training;
+ let aiming=!!waitingAim||state==='ready'||activeShot();
  const queued=activeShot()&&shot.queued,held=activeShot()&&holding.feed===shot&&!!shot.held;
- let end=queued?queued.target:aiming?(state==='ready'?(touchUI?phoneAim:floorAim()):aimPoint()):pending?.stroke?.target||(!shot?.incoming&&shot?.b);
+ let end=waitingAim?phoneAim:queued?queued.target:aiming?(state==='ready'?(touchUI?phoneAim:floorAim()):aimPoint()):pending?.stroke?.target||(!shot?.incoming&&shot?.b);
  if(service&&!end)end=defaultServe();
  if(!end||shot?.netFault)return;
  if(touchUI&&!strokeTouch.direct&&strokeTouch.cursor)end=strokeTouch.cursor;
@@ -7090,7 +7197,7 @@ function drawAim(scale,dt){
  let c=service&&serveFault(end)?'#ff6249':hot?'#fff':limeHex;
  if(touchUI&&!strokeTouch.direct){
   const a=strokeTouch;
-  const label=a.choice?phoneShotLabel(a.feed,a.choice.key):a.mode?'发高远球':'发小球';
+  const label=waitingAim?(a.mode?'进攻':'控球'):a.choice?phoneShotLabel(a.feed,a.choice.key):a.mode?'发高远球':'发小球';
   c=a.mode?'#ffd19a':'#99ffeb';
   ctx.font='bold 13px system-ui,sans-serif';ctx.textAlign='center';
   const width=ctx.measureText(label).width+14;
@@ -7405,11 +7512,6 @@ function courtView(dt){
  }
  me.jump=0;
  pose(clock,plan||duoPose(me),me);
- let head=avatar.bat;
- const swung=swingSpan(me)-me.follow;
- if(me.follow>0&&swung>0&&swung<.17&&dt>0){
-  batRibbon.unshift({a:head.localToWorld(v(0,.142,0)),b:head.localToWorld(v(0,-.14,0)),life:0})
- }
  footworkFeedback()
 }
 // World-space floor decals share the players' depth buffer, even with a cached court.
@@ -10725,7 +10827,7 @@ function emitSpark({point,n,perfect}){
   let a=Math.random()*tau,m=(.35+Math.random()*.85)*(n<10?.048:perfect?.22:.105)*min(viewW,viewH);
   sparks.push({point,index:i,dx:m*cos(a),dy:m*sin(a),life:0,d:.135+Math.random()*.151,c:i%3?(perfect?'#ffdb94':shot?.incoming?'#ffbe92':'#a4ecfc'):'#fff'})
  }
- snapFX={point,n,life:0,impact:shot?.impact,perfect,flight:shot}
+ snapFX={point,n,life:0,fresh:true,impact:shot?.impact,perfect,flight:shot}
 }
 function line(x,y,x2,y2,width,color,alpha=1){
  ctx.globalAlpha=unit(alpha);ctx.lineWidth=width;ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.stroke()
@@ -10994,6 +11096,72 @@ function scorePulse(won){
   {duration:310,easing:'ease-out'})
 }
 
+// Keep the trail in court space so camera motion cannot detach it from
+// the strings. An attempted swing has a trail but never creates a hit.
+function drawRacketSweep(dt,scale){
+ if(quietFX||!shot&&state!=='serve'||state!=='live'&&state!=='serve'){
+  batRibbon.length=0;return
+ }
+ const pairs=typeof duo!=='undefined',hit=snapFX?.flight===shot&&state==='live';
+ let actor=null;
+ if(hit&&shot.elapsed<.17){
+  actor=pairs?duo.players[shot.by]:shot.incoming?rival:me
+ }else if(state==='live'&&pending&&swing&&pending.t-shot.elapsed<=.105){
+  actor=me
+ }else if(state==='serve'&&serveSpan-serveTime<=.105){
+  actor=pairs?duo.players[duo.serve.server]:server?rival:me
+ }
+ for(const sample of batRibbon)sample.life+=dt;
+ while(batRibbon.length&&batRibbon[batRibbon.length-1].life>=.14)batRibbon.pop();
+ if(actor&&dt>0){
+  const head=(pairs?actor.rig:actor===me?avatar:opponentAvatar).bat;
+  if(batRibbon[0]?.actor!==actor)batRibbon.length=0;
+  const a=head.localToWorld(v(0,.142,0)),b=head.localToWorld(v(0,-.14,0));
+  const last=batRibbon[0];
+  if(!last||last.a.distanceToSquared(a)>.0001||last.b.distanceToSquared(b)>.0001){
+   batRibbon.unshift({actor,a,b,life:0});
+   if(batRibbon.length>(economy?5:10))batRibbon.pop()
+  }
+ }
+ if(batRibbon.length<2)return;
+ const gold=shot?.accelerated,ink=gold?'#ffc444':batRibbon[0].actor.home?'#52eaff':'#ffae73';
+ let a=project(batRibbon[0].a),b=project(batRibbon[0].b);
+ for(let i=1;i<batRibbon.length;i++){
+  const next=batRibbon[i],c=project(next.a),d=project(next.b);
+  const fade=(1-next.life/.14)*(next.actor===me?1:.72);
+  ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.lineTo(d.x,d.y);ctx.lineTo(c.x,c.y);
+  ctx.fillStyle=ink;ctx.globalAlpha=.24*fade;ctx.fill();
+  line(a.x,a.y,c.x,c.y,4*scale,ink,.58*fade);
+  if(!economy)line(a.x,a.y,c.x,c.y,1.7*scale,'#fff',.85*fade);
+  a=c;b=d
+ }
+}
+// Leave a gap in the departure direction. Keep a readable rim on bright
+// courts, even when the economy preset skips the existing contact dust.
+function drawStringImpact(p,u,scale){
+ if(u>=.88)return;
+ const f=p.flight,origin=project(p.point),to=project(path(f,min(.06,f.duration)));
+ const angle=Math.atan2(to.y-origin.y,to.x-origin.x);
+ const strong=p.impact?.burst||f.accelerated;
+ const ink=p.perfect||strong?'#ffca60':f.incoming?'#ffad74':'#55edff';
+ const size=(f.serving?19:strong?38:p.impact?31:24)*scale;
+ const fade=(1-u/.88)*(f.serving?.68:1),radius=size*(.44+.65*ease(u/.68));
+ ctx.save();ctx.translate(origin.x,origin.y);ctx.rotate(angle);
+ ctx.globalCompositeOperation='source-over';
+ for(const sign of [-1,1]){
+  const a=sign*1.86;
+  ring(0,0,radius,ink,5*scale,.68*fade,a-.83,1.66);
+  ring(0,0,radius,'#fff',2.1*scale,fade,a-.72,1.44);
+  if(economy||f.serving)continue;
+  for(let i=0;i<3;i++){
+   const t=sign*(1.2+i*.83),x=cos(t),y=sin(t);
+   const start=radius+3*scale,end=start+size*(i===1?.72:.42)*fade;
+   line(x*start,y*start,x*end,y*end,2.6*scale,i===1?'#fff':ink,fade)
+  }
+ }
+ ctx.restore()
+}
+
 function drawFX(dt){
  let w=viewW,h=viewH,d=effectsDPR,scale=clamp(min(h,w)/800,.61,1.6);
  if(fx.width!==Math.round(w*d)||fx.height!==Math.round(h*d)){fx.width=Math.round(w*d);fx.height=Math.round(h*d);ctx.setTransform(d,0,0,d,0,0)}
@@ -11015,18 +11183,16 @@ function drawFX(dt){
  ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
  drawAim(scale,dt/feedClock(shot));drawRig(me,scale);drawRig(rival,scale);rigStatus();
  ctx.globalCompositeOperation='lighter';
- batRibbon=batRibbon.filter(x=>(x.life+=dt)<.119);
- for(let i=1;i<batRibbon.length;i++){
-  let a=batRibbon[i-1],b=batRibbon[i],p=project(a.a),q=project(a.b),r=project(b.b),s=project(b.a);
-  ctx.fillStyle=shot?.accelerated?'#ffcc39':'#73f4ff';ctx.globalAlpha=.126*(1-b.life/.12);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.lineTo(r.x,r.y);ctx.lineTo(s.x,s.y);ctx.fill();
-  line(p.x,p.y,s.x,s.y,3*scale,shot?.accelerated?'#ffeb75':'#91ffff',.44*(1-b.life/.12))
- }
+ drawRacketSweep(dt,scale);
  if(snapFX){
   const p=snapFX;
-  p.life=p.impact?.burst&&p.flight===shot&&state==='live'?shot.elapsed/feedClock(shot):p.life+dt;
+  const ageStep=p.fresh?0:dt;
+  p.fresh=false;
+  p.life=p.impact?.burst&&p.flight===shot&&state==='live'?shot.elapsed/feedClock(shot):p.life+ageStep;
   const u=unit(p.life/(p.impact?.life||.195));
   const size=(p.impact?.radius||(p.n>20?132:p.n>10?94:36))*scale;
   contactFlash(p,u,size,scale);
+  if(!quietFX&&state==='live'&&p.flight===shot)drawStringImpact(p,u,scale);
   if(u>=1)snapFX=null
  }
  sparks=sparks.filter(p=>(p.life+=dt)<p.d);
@@ -11074,6 +11240,7 @@ function restoreSettings(){
 }
 
 function clearKeys(){
+ padPick=null;
  if(shot?.queued){shot.queued=null;tip=''}
  pointer=null;clearTouch();resetMotion()
 }
@@ -19013,6 +19180,7 @@ function duoTick(dt){
    if(q.k){f.queued=null;strike(q.k,q.target,q.variant)}
    else playIntent(q.mode,q.target,true)
   }
+  if(waitingAim)resumePad();
   if(holdExpired(f))holding.release();
   if(!pending)showTiming(f);
   swingSound(f,true);
