@@ -4966,6 +4966,7 @@ function padDown(e,button,mode){
 // Low balls still use the ordinary racket envelope and the actual bird.
 function returnLead(f){
  if(!f.held)return -.1;
+ if(heldKind(f)==='q')return attackLead(f,'q')-.065;
  if(heldKind(f)==='s'&&f.point.y>1.99)return .26;
  return (f.front||midFeed(f))?.018:-.035
 }
@@ -5011,7 +5012,7 @@ function moveStick(e){
 }
 // Use the predicted interception on this feed. The zone stays stable while the
 // player takes the final steps, so the thumb can keep adjusting placement.
-const phoneShotNames={k:'高远球',s:'重杀',c:'劈杀',v:'劈吊',b:'滑板吊',n:'搓球',x:'勾对角',
+const phoneShotNames={q:'点杀',k:'高远球',s:'重杀',c:'劈杀',v:'劈吊',b:'滑板吊',n:'搓球',x:'勾对角',
  h:'挑球',t:'推后场',d:'挡网',j:'平抽',a:'斜线抽',p:'扑球'};
 function phoneZone(f){
  if(f.front||f.point.z<1.7)return 'net';
@@ -5049,6 +5050,7 @@ function phoneChoice(f,mode,target,previous){
  }else{
   key=deep?'h':cross?'x':'n'
  }
+ if(mode&&snapOpen(f,target))key='q';
  return {deep,cross,key}
 }
 function phoneShotLabel(f,key){
@@ -5119,7 +5121,7 @@ function endAim(commit){
  if(!feed&&state==='ready'){strike('k',point);return}
  if(feed!==shot||!activeShot())return;
  if(direct){swingNote={charge,auto,lag};playIntent(mode,point);return}
- const k=choice.key,lead=k==='s'?.26:netLead,left=feed.ideal-feed.elapsed;
+ const k=choice.key,lead=attackLead(feed,k),left=feed.ideal-feed.elapsed;
  const sweet=!auto&&releaseBeat(feed,k,charge);
  feed.clickAt=clock;
  if(left>lead&&!sweet&&!frontContact(feed)){
@@ -6533,9 +6535,11 @@ function strokeImpact(f,perfect){
 // Fit once at release, before the receiver starts moving.
 // R is the old release duration in input seconds. Map an old time u=t/R
 // to u + d(u). This leaves the solved spatial arc completely unchanged.
-// d(u) = u² (1-u)³ (u-first) [u-anchor] sum c_i T_i(2u-1)
+// D(u) = u² (1-u)³ (u-first) [u-anchor] sum c_i T_i(2u-1)
 // fixes the tangent off the strings, the first 1/60 s and the position,
 // speed and acceleration at rejoin. Only a push may relax the 150 ms pin.
+// For a shorter correction, d(u) = stop * D(u/stop) until stop, then 0.
+// R, the original release envelope and the full validation interval stay fixed.
 const driveClock=(()=>{
  const baseOrder=11, fineOrder=14, count=72, rates=[30,60,120];
  const vec=length=>new Float64Array(length);
@@ -6543,11 +6547,14 @@ const driveClock=(()=>{
  // Clenshaw evaluation. The stored coefficients belong only to this
  // shuttle. Neither trail sampling nor AI lookahead advances the clock.
  function shift(g,u){
+  const stop=g.stop??1;
+  if(u>=stop)return 0;
+  u/=stop;
   const x=4*u-2,c=g.c;
   let a=0,b=0;
   for(let i=c.length-1;i>0;i--){const v=c[i]+x*a-b;b=a;a=v}
   const v=1-u;
-  return u*u*v*v*v*(u-g.first)*(g.pin?u-g.pin:1)*(c[0]+.5*x*a-b)
+  return stop*u*u*v*v*v*(u-g.first)*(g.pin?u-g.pin:1)*(c[0]+.5*x*a-b)
  }
  function source(g,u){
   let p=u;
@@ -6626,6 +6633,11 @@ const driveClock=(()=>{
   // Work space is shared between launches. Only g survives the fit.
   const basis=vec(n),slope=vec(n),bend=vec(n);
   function evaluate(g,u){
+   if(u>=g.stop){
+    basis.fill(0);slope.fill(0);bend.fill(0);
+    return
+   }
+   u/=g.stop;
    const x=2*u-1;
    basis[0]=1;slope[0]=bend[0]=0;
    basis[1]=x;slope[1]=2;bend[1]=0;
@@ -6637,10 +6649,11 @@ const driveClock=(()=>{
    const v=1-u,uv=u*v,p0=uv*uv*v,p1=uv*v*(2-5*u),p2=v*(2-16*u+20*u*u);
    const a=u-g.first,b=g.pin?u-g.pin:1,ab=a*b,d=g.pin?a+b:1;
    const p=p0*ab,q=p1*ab+p0*d,r=p2*ab+2*p1*d+(g.pin?2*p0:0);
+   // Chain rule for stop * D(u/stop). The slope needs no rescaling.
    for(let i=0;i<n;i++){
-    bend[i]=p*bend[i]+2*q*slope[i]+r*basis[i];
+    bend[i]=(p*bend[i]+2*q*slope[i]+r*basis[i])/g.stop;
     slope[i]=p*slope[i]+q*basis[i];
-    basis[i]*=p
+    basis[i]*=p*g.stop
    }
   }
 
@@ -6811,10 +6824,12 @@ const driveClock=(()=>{
    }
    return energy<terms[0].energy
   }
-  return function attempt(at,R,push,passes,guardPeak=false){
+  return function attempt(at,R,push,passes,guardPeak=false,span=R){
+   // Once the correction ends by 150 ms, that position is already exact.
+   const stop=span/R,pin=span>.15 ? .15/span : 0;
    let best;
-   for(let i=0;i<=(push?1:0);i++){
-    const g={first:1/(60*R),pin:i?0:.15/R,c:vec(n)};
+   for(let i=0;i<=(push&&pin?1:0);i++){
+    const g={stop,first:1/(60*span),pin:i?0:pin,c:vec(n)};
     if(!equations(g,R,passes,guardPeak)||!checkDrag(g,R)||!checkFrames(g,R,at,terms))continue;
     if(!best||g.scores.every((s,j)=>s<best.scores[j]))best=g
    }
@@ -6830,16 +6845,30 @@ const driveClock=(()=>{
   const w=f.air;
   if(!w?.flatRelease||w.glide||!w.release||f.netFault||f.serving||f.fault)return;
   const clock=feedClock(f),R=w.release/clock,at=t=>path(f,t*clock);
-  if(!(R>.15&&R+.1<f.duration/clock)||at(R).y<1)return;
+  // Keep the previous eligibility and retries for tight pickups, including
+  // those where the air solver did manage to build a trajectory.
+  const tight=abs(f.a.z)<.18&&f.a.y<1.68;
+  // A release ending before the transition starts has no middle to smooth.
+  if(!(R>(tight?.15:.1)&&R+.1<f.duration/clock)||at(R).y<1)return;
   const kind=f.strokeKind||f.k,push=kind==='u'||kind==='t';
   sample(at,R);
   // Most shots finish in ten passes. Increase the iteration budget,
   // then constrain the worst frame explicitly. A short window may need
   // a higher order to meet both the reach and smoothness constraints.
-  const best=solveBase(at,R,push,10)||
+  let best=solveBase(at,R,push,10)||
    solveBase(at,R,push,56)||
    solveBase(at,R,push,56,true)||
    (solveFine??=makeSolver(fineOrder))(at,R,push,45);
+  if(!best&&tight)return;
+  // Preserve every existing fit. When peak losses at different frame
+  // rates conflict, finish the correction before those frames instead.
+  // Even the shortest retry still covers the start of the transition.
+  if(!best&&R>.15){
+   best=solveBase(at,R,push,10,false,.15)||
+    solveBase(at,R,push,56,false,.15)
+  }
+  if(!best&&R>.12)best=solveBase(at,R,push,56,false,.12);
+  if(!best&&R>.112)best=solveBase(at,R,push,56,false,.112);
   if(!best)return;
   // Preserve the exact crossing on the original spatial curve. The raw
   // interception might also precede rejoin on a very short front return.
@@ -6858,11 +6887,86 @@ const driveClock=(()=>{
  return {fit,source}
 })();
 
+// A tap can take a short lift or a loose block above the shoulder.
+// 'q' is only the selection. Contact uses the standing overhead, with
+// a shorter preparation and its own release, aim and timing feedback.
+function snapHeight(p){
+ return p.y>=2.04&&p.y<=2.78&&abs(p.z)>=.68&&abs(p.z)<=3.34
+}
+// A low overhead aimed too short needs an upward launch to clear the tape.
+// Allow the usual shallow target again once the cork is above 2.36 m.
+function snapDepth(a){
+ return abs(a.z)*mix(1.14,.79,unit((a.y-2.04)/.32))
+}
+function planSnap(f){
+ f.snapAt=null;
+ if(!air.real||!f.incoming||f.serving||f.netFault||f.left||f.fault||
+    f.point.z>3.45||f.tight||takeoff||typeof teamOnline!=='undefined'&&teamOnline)return;
+ // Leave the receiver and the normal contact time alone. A control stroke
+ // or a deliberate deep aim must still use the original opportunity.
+ const rate=feedClock(f);
+ const start=max(f.minReturn||0,f.netTime+.015*rate,f.contact-.26*rate,f.elapsed);
+ let score=-Infinity;
+ for(let t=f.contact;t>=start;t-=rate/120){
+  const p=path(f,t);
+  if(p.z<.68)break;
+  if(!snapHeight(p))continue;
+  // A high contact wins until the extra reach would make the player
+  // miss it. Prefer the later sample on a flat top.
+  const spare=(t-f.elapsed)/rate;
+  if(rangeTo(p)>1.35+spare*pace.sprint)continue;
+  const value=min(2.68,p.y)-.60*(f.contact-t)/rate;
+  if(value>score){score=value;f.snapAt=t}
+ }
+}
+function committedJump(f){
+ const route=me.gait?.routePlan;
+ return action?.jump&&!action.hit||route?.f===f&&route.jump&&route.elapsed>=route.touch-route.before
+}
+function snapOpen(f,target){
+ if(f.snapAt==null||-target.z>=4.5||f.elapsed>=f.duration||committedJump(f))return false;
+ if(f.elapsed<=f.snapAt)return true;
+ const p=path(f,f.elapsed);
+ return p.z>0&&snapHeight(p)
+}
+function snapAim(f,targets){
+ if(f.snapAt!=null){
+  const p=path(f,f.snapAt);
+  targets[1].z=-(2.35+.34*p.z)
+ }
+ return targets
+}
+function attackLead(f,k){
+ if(k==='q')return clamp(f.ideal-f.snapAt+.12,.05,.42);
+ return k==='s'?.26:netLead
+}
+function snapFallback(p,target){
+ if(p.z<1.7&&p.y>=1.5)return 'p';
+ return abs(target.x-p.x)>1.65?'a':'j'
+}
+function snapTiming(f){
+ if(f.snapAt==null||committedJump(f))return null;
+ const t=max(f.snapAt,f.elapsed+.035*feedClock(f),f.minReturn||0);
+ if(t>=f.duration||t<=f.netTime)return null;
+ const p=path(f,t);
+ return snapHeight(p)&&p.z>0&&rangeTo(p)<=1.36+pace.sprint*(t-f.elapsed)/feedClock(f)?t:null
+}
+// An early selection can outlive the high point if the player has to
+// keep chasing. Reclassify at the real contact, before power and scatter.
+function checkSnapContact(p){
+ const g=pending.stroke;
+ if(!g?.snap||snapHeight(p)&&p.z>0&&rangeTo(p)<=1.36)return;
+ const k=snapFallback(p,g.target);
+ pending.k=swing.kind=k;
+ pending.variant=null;
+ pending.stroke=swing.g={...clickStroke(k,g.target,p),charge:g.charge}
+}
+
 // Left / J plays for placement. Right / K takes the attacking option.
 // Both go through one resolver, so the live preview and the actual shot agree.
-const names={k:'高远',s:'杀球',c:'劈杀斜线',l:'快吊',v:'劈吊',b:'滑板',h:'挑高',p:'扑球',x:'搓对角',n:'对搓',t:'推后场',j:'平抽',d:'挡网',a:'抽斜线',u:'推球'};
+const names={q:'点杀',k:'高远',s:'杀球',c:'劈杀斜线',l:'快吊',v:'劈吊',b:'滑板',h:'挑高',p:'扑球',x:'搓对角',n:'对搓',t:'推后场',j:'平抽',d:'挡网',a:'抽斜线',u:'推球'};
 const feeds={k:'高远球',s:'杀球',j:'平抽球',l:'吊球',n:'搓球'};
-const shotStyle={s:'s',c:'s',b:'l',v:'l',h:'k',p:'s',x:'n',t:'j',u:'j',d:'l',a:'j',n:'n'};
+const shotStyle={q:'s',s:'s',c:'s',b:'l',v:'l',h:'k',p:'s',x:'n',t:'j',u:'j',d:'l',a:'j',n:'n'};
 const style=k=>shotStyle[k]||k;
 let practice=0,pointer=null,tip='';
 const activeShot=()=>state==='live'&&shot?.incoming&&!paused&&!pending;
@@ -6947,11 +7051,12 @@ function resolveShots(f,target){
  // Low contact cannot produce an overhead kill. Avoid promising one even on
  // the last playable frame, when each shot has a different wind-up time.
  if(attack==='p'&&path(f,hitTime(f,clickStroke(attack,target,f.point).power)).y<1.45)attack=diagonal?'a':'j';
- let recommend=attack==='p'||(high&&!short)||(!high&&!net&&f.k!=='s'&&!short);
+ if(snapOpen(f,target))attack='q';
+ let recommend=attack==='q'||attack==='p'||(high&&!short)||(!high&&!net&&f.k!=='s'&&!short);
  return {control,attack,recommend:recommend?1:0,target}
 }
 function advice(f){
- tip='';$('incoming').textContent=f.lowFeed?'低位防守':smashNames[f.smash?.variant]||(f.strokeKind!==f.k&&names[f.strokeKind])||feeds[f.k]||names[f.k];
+ tip='';$('incoming').textContent=f.g?.snap?'点杀':f.lowFeed?'低位防守':smashNames[f.smash?.variant]||(f.strokeKind!==f.k&&names[f.strokeKind])||feeds[f.k]||names[f.k];
  $('tactics').hidden=false;updateChoices(resolveShots(f,aimPoint()))
 }
 function updateChoices(choices,committed=-1){
@@ -6976,9 +7081,9 @@ function playIntent(i,target,fromQueue=false){
  // Keep an early selection on this feed alone. Re-clicking replaces it.
  // Run the approach at its usual pace and start the swing on the final step.
  if(!fromQueue)shot.clickAt=clock;
- const lead=kind==='s'?.26:netLead,sweet=note.sweet=!fromQueue&&!note.auto&&releaseBeat(shot,kind,note.charge);
+ const lead=attackLead(shot,kind),sweet=note.sweet=!fromQueue&&!note.auto&&releaseBeat(shot,kind,note.charge);
  if(!fromQueue&&!sweet&&(note.charge!==undefined||touchUI||shot.front||p.z>=-2.1||shot.queued||shot.retarget)&&shot.ideal-shot.elapsed>lead&&!frontContact(shot)){
-  armAudio();shot.queued={mode:i,target:p.clone(),charge:note.charge,lead};
+  armAudio();shot.queued={mode:i,k:kind==='q'?'q':null,target:p.clone(),charge:note.charge,lead};
   tip='已预选'+names[kind]+' · 可改点';updateChoices(choices,i);showTiming(shot);
   return
  }
@@ -7136,6 +7241,7 @@ function softenReturn(f){
  f.originalContact=original;
  if(f.air){easeAir(f,original+extra);return}
  f.stretch=extra/original;
+ if(f.tight)f.tightKnee=original+extra;
  f.netTime+=extra*(f.netTime/original)**2;
  f.duration+=extra+2*f.stretch*(f.duration-original);
  f.contact+=extra
@@ -8366,6 +8472,10 @@ function driveRoute(r,f,real,dt,manual,live,pausing=false){
  // Come down from the stroke first; the way back starts from the landing.
  if(action?.jump&&action.hit&&!f.incoming&&(action.wing?action.t<.205:!action.landed)&&!g.routePlan)return leaveRoute(g);
  let p=g.routePlan;
+ if(f.snapAt!=null&&p?.f===f&&f.incoming&&!f.launched&&
+    (!p.jump||p.elapsed<p.touch-p.before)&&p.jump!==rearJump(chooseFinish(f))){
+  leaveRoute(g);p=null
+ }
  const arriving=f.incoming,tAim=(pending?.earlyHigh?pending.t:f.contact);
  // A player who retargets or commits to a different intercept should
  // immediately get control back. A miss must not freeze the old destination.
@@ -8681,6 +8791,9 @@ function alignToFeed(f){
  route=false
 }
 function chooseFinish(f){
+ const choice=f.queued||f.held;
+ if(f.snapAt!=null&&(pending?.stroke?.snap||!pending&&(!choice||choice.k==='q'||
+    !choice.k&&choice.mode&&snapOpen(f,choice.target))))return 'block';
  // One choice per shuttle. A turn of the stick asks again.
  if(f.finish)return f.finish;
  let dx=f.point.x-f.fromX,needed=f.destination.z-f.fromZ;
@@ -9028,7 +9141,8 @@ function limbMotion(r){
  return m
 }
 function stepUI(){
- let label=smashNames[pending?.variant||(!shot?.incoming&&(me.follow>0||stepHold>0)?shot?.smash?.variant:null)]||stepTitles[stepLabel]||'准备';
+ let label=(pending?.stroke?.snap||
+  !shot?.incoming&&me.follow>0&&shot?.g?.snap)?'点杀':smashNames[pending?.variant||(!shot?.incoming&&(me.follow>0||stepHold>0)?shot?.smash?.variant:null)]||stepTitles[stepLabel]||'准备';
  if($('stepName').textContent!==label)$('stepName').textContent=label;
  $('stepName').classList.toggle('special',!!action||stepHold>0);
  for(let e of $('pad').children)e.classList.toggle('held',!!arrows[e.dataset.dir]);
@@ -9044,6 +9158,72 @@ function stepUI(){
 }
 
 ;
+// The fallback tape term has an initial slope proportional to 1/netQ².
+// Replace it only on tight drives and pushes for which solveAir failed.
+// All anchors use the original clock, before the receiver's time stretch.
+function fitTightPickup(f){
+ if(f.air||f.tight||f.serving||f.netFault||f.fault||!f.tape||
+    !['j','a','t','u'].includes(f.strokeKind||f.k)||
+    abs(f.a.z)>=.18||f.a.y>=1.68||!(f.netTime>0))return;
+ const at=t=>path(f,t).y,h=.000001,slope=t=>(at(t+h)-at(t-h))/(2*h);
+ const y0=f.a.y,net=f.netTime;
+ // Rejoin before the first 60 Hz sample, including assisted returns.
+ // A cubic Hermite segment fixes the height and tangent at the join.
+ // These bounds keep the cubic's velocity decreasing. At a low contact
+ // the first frame itself may require more than 46 m/s.
+ const join=.013,y1=at(join),v1=slope(join),avg=(y1-y0)/join;
+ if(!(avg>v1&&v1>0))return;
+ const v0=max(1.5*avg-.5*v1,min(46,2*avg-v1));
+ const fit={join,y1,v0,v1};
+ // At submillimetre distances lifting first is preferable to a tangent
+ // proportional to 1/netTime. Rejoin the horizontal clock at 13 ms too.
+ if(net<join&&tightRise(fit,y0,net)<1.602&&y1>1.602){
+  let lo=net,hi=join;
+  for(let i=0;i<24;i++){
+   const t=(lo+hi)/2;
+   if(tightRise(fit,y0,t)<1.602)lo=t;else hi=t
+  }
+  // t / (1 + delay * (1 - t/join)^2) is increasing and has unit
+  // slope at the join. At hi its value equals the original net time.
+  fit.delay=(hi/net-1)/(1-hi/join)**2;
+  f.netTime=hi
+ }
+ // Retain the original first frame, then turn the old balloon into a
+ // low pickup. Match the old descent exactly from one metre down.
+ const start=max(1/60,net),up=slope(start),y=at(start);
+ const top=clamp(y+.018*up,2.05,2.2),peak=.225*f.duration;
+ if(y>1&&top>y&&peak>start&&at(peak)>top){
+  let lo=peak,hi=f.duration;
+  for(let i=0;i<28;i++){
+   const t=(lo+hi)/2;
+   if(at(t)>1)lo=t;else hi=t
+  }
+  // Each side is a parabola plus one power chosen to match its outer
+  // tangent. Both pass through the same vertex with zero vertical speed.
+  const side=(span,rise,speed)=>{
+   const fall=min(rise*.5,.5*9.81*span*span),extra=rise-fall;
+   return {span,fall,extra,power:(speed*span-2*fall)/extra}
+  };
+  const left=side(peak-start,top-y,up),right=side(lo-peak,top-at(lo),-slope(lo));
+  if(left.power>=2&&right.power>=2)Object.assign(fit,{start,peak,end:lo,top,left,right})
+ }
+ f.tight=fit
+}
+
+function tightRise(g,y0,t){
+ const x=t/g.join,r=1-x;
+ return y0+(g.y1-y0)*x*x*(3-2*x)+t*r*(g.v0*r-g.v1*x)
+}
+function tightHeight(f,t,y){
+ const g=f.tight;
+ if(t<g.join)return tightRise(g,f.a.y,max(0,t));
+ if(t>g.start&&t<g.end){
+  const a=t<g.peak?g.left:g.right,u=abs(t-g.peak)/a.span;
+  return g.top-a.fall*u*u-a.extra*u**a.power
+ }
+ return y
+}
+
 // A shuttle in still air: gravity and drag that grows with the square of the
 // speed. Every stroke is solved for the launch that crosses the net at the
 // planned height and lands on the chosen spot. A shuttle leaves the strings
@@ -9183,7 +9363,7 @@ function closeStroke(k,a,incoming){
 // Fly the planned stroke through the air. It meets the racket when the plan says.
 function takeAir(f,contactAt){
  const w=solveAir(f);
- if(!w)return;
+ if(!w){fitTightPickup(f);return}
  w.rate=1;f.air=w;f.duration=w.total;f.netTime=airWhen(w,w.post);
  contactAt();
  if(f.smash)f.smash.speed=w.speed*Math.cos(w.angle)*w.rate
@@ -9864,10 +10044,13 @@ function path(f,t){
  let duration=f.duration;
  if(f.stretch){
   duration=f.originalDuration;
-  t=t>f.contact?f.originalContact+(t-f.contact)/(1+2*f.stretch):
+  const knee=f.tightKnee??f.contact;
+  t=t>knee?f.originalContact+(t-knee)/(1+2*f.stretch):
    2*t/(1+sqrt(1+4*f.stretch*max(0,t)/f.originalContact))
  }
- let u=unit(t/duration),q=Math.log1p(f.drag*u)/f.log;
+ let u=unit(t/duration);
+ if(f.tight?.delay&&t<f.tight.join)u/=1+f.tight.delay*(1-t/f.tight.join)**2;
+ const q=Math.log1p(f.drag*u)/f.log;
  // A high clear sheds forward speed and descends steeply into the rear court.
  let forward=f.decay===1?q:1-(1-q)**f.decay;
  let p=v().lerpVectors(f.a,f.b,forward);p.x-=f.curve*sin(pi*forward);
@@ -9878,7 +10061,8 @@ function path(f,t){
   return p.setY(f.a.y-slope*q-(f.a.y-f.b.y-slope)*q**exponent);
  }
  let local=q*(1-q),tape=f.tape*local/(local+(q-f.netQ)**2);
- return p.setY(f.a.y*(1-q)+.04*q+f.lift*(q-u)+tape)
+ const y=f.a.y*(1-q)+.04*q+f.lift*(q-u)+tape;
+ return p.setY(f.tight?tightHeight(f,t,y):y)
 }
 function trajectory(from,to,kind,incoming,quality,serving=false,g=null,lowFeed=false){
  let k=style(kind);
@@ -9886,7 +10070,7 @@ function trajectory(from,to,kind,incoming,quality,serving=false,g=null,lowFeed=f
  let a=from.clone(),b=to.clone();
  // Very short targets cannot be reached on a descending overhead drive.
  // Keep the lateral aim and move only shallow smash targets deeper.
- if(smash)b.z=(incoming?1:-1)*max(abs(b.z),min(6.58,max(1.8,abs(a.z)*.79)));
+ if(smash)b.z=(incoming?1:-1)*max(abs(b.z),min(6.58,max(1.8,g.snap?snapDepth(a):abs(a.z)*.79)));
  let drag=({b:3.67,v:2.79,c:3.13,h:2.31,t:1.73,u:1.87,p:2.09}[kind]||{s:2.65,j:1.44,l:1.93,k:2.54,n:1.31}[k]),log=Math.log1p(drag);
  const defense=!serving&&(['j','a'].includes(kind)&&a.y<1.02||kind==='d');
  if(!smash){
@@ -10014,7 +10198,7 @@ function launch(f){
   f.front=f.k==='n'||f.k==='l'||f.point.z<1.7;
   f.ideal=max(.16,f.contact-.08);f.windowStart=max(0,f.ideal-.435);
   f.windowEnd=f.duration;
-  if(touchUI)f.recommended=recommendedTargets(f);
+  planSnap(f);if(touchUI)f.recommended=snapAim(f,recommendedTargets(f));
   tell();planFeet(f);advice(f);showTiming(f);if(touchUI)showPhoneChoices(f);receivePad(f)
  }else{
   driveClock.fit(f);
@@ -10228,6 +10412,7 @@ function cpuShot(f){
  const to=v(x,.04,z),quality=stretched?.43:.85;
  // Practice feeds stay exact. In a match the opponent pays for its strokes too.
  const g=variant?{variant,power:.82,x:clamp((x-p.x)/3.9,-1,1)}:{power:.547,x:0,y:.5};
+ if(!training&&!stretched&&variant==='s'&&snapHeight(p))g.snap=true;
  g.charge=style(k)==='s'?between(.35,1):style(k)==='j'?between(.15,.7):between(.2,.6);
  balanceD.prepare(f,g,k,stretched);g.slip=nets(k,stretched||f.lateSave);g.sit=!g.slip&&sitsUp(k);
  if(g.sit)to.x*=.35;
@@ -10276,7 +10461,7 @@ function userImpact(point,k,quality,serve){
  timeAttack(f);smashRelease(f);
  if(!serve){
   let title=f.g.rescue?'险救':f.g.lowDrive?'过低':perfect?'PERFECT':quality>.63?'GOOD':pending?.late?'LATE':'EARLY';
-  grade(title,(smashNames[f.smash?.variant]||names[f.k])+'　'+(f.g.lowDrive?'控球可挑高':f.g.touch?touchNames[f.g.touch]:perfect?'甜区命中':quality>.63?'扎实回击':pending?.late?'被动回球':'出手稍早'),perfect?'#e2ff59':'#fff')
+  grade(title,(f.g.snap?'点杀':smashNames[f.smash?.variant]||names[f.k])+'　'+(f.g.lowDrive?'控球可挑高':f.g.touch?touchNames[f.g.touch]:perfect?'甜区命中':quality>.63?'扎实回击':pending?.late?'被动回球':'出手稍早'),perfect?'#e2ff59':'#fff')
  }
  let power=(style(f.k)==='s'?1.28:style(f.k)==='l'?.67:style(f.k)==='n'?.52:1)*(.55+.57*quality)*(serve?1:mix(.52,1.18,f.g.power));
  f.stopLeft=smashStop(f);
@@ -10284,7 +10469,7 @@ function userImpact(point,k,quality,serve){
  swing.elapsed=swing.wind;swing.point.copy(point);swing.power=power;swing.quality=quality;launch(f);
  if(!serve){
   f.impact=strokeImpact(f,perfect);
-  if(f.accelerated)$('grade').lastElementChild.textContent=(smashNames[f.smash?.variant]||names[f.strokeKind||f.k])+' · 精准加速'
+  if(f.accelerated)$('grade').lastElementChild.textContent=(f.g.snap?'点杀':smashNames[f.smash?.variant]||names[f.strokeKind||f.k])+' · 精准加速'
  }
  spark(point,f.impact?.count||(perfect?27:11),perfect)
 }
@@ -10294,7 +10479,9 @@ function strike(k,target,selectedJump=null){
  if(state==='end'){reset();return}
  if(state==='ready'){startServe('k',target);return}
  if(!activeShot())return;
- let f=shot,delta=f.elapsed-f.ideal;
+ const f=shot,snapAt=k==='q'?snapTiming(f):null;
+ if(k==='q')k=snapAt!=null?'s':snapFallback(path(f,hitTime(f,.7)),target);
+ let delta=f.elapsed-(snapAt!=null?f.snapAt-.08*feedClock(f):f.ideal);
  let g=clickStroke(k,target||floorAim()||v(0,.04,-4),f.point);
  if(f.elapsed>=f.duration){
   miss='挥拍太晚';tip='挥拍太晚';showTiming(f);return
@@ -10306,15 +10493,16 @@ function strike(k,target,selectedJump=null){
  const easy=.1*(f.front?ability(me).touch:1)*(f.close?air.timing:1);
  let quality=sweet||abs(delta)<easy?1:delta<0?mix(.84,.45,unit((-delta-easy)/.28)):mix(.81,.31,unit((delta-easy)/.14));
  // Never reach through the net, even with a buffered stroke.
- let t=hitTime(f,g.power);
+ let t=snapAt??hitTime(f,g.power);
  if(delta>easy)quality=mix(.8,.48,unit((delta-easy)/max(.12,f.duration-f.ideal-easy)));
  if(auto)quality=effort.timed;
  g.charge=charge??effort.plain;
  g.onBeat=!!sweet&&!auto&&charge>=.18;
  g.power*=.65+.35*quality;
  const point=path(f,t);
- const variant=k==='s'&&point.y>1.99?(selectedJump||f.takeoff||smashStyle(point,f)):k==='c'&&point.y>1.99?'c':null;
- const earlier=overheadIntercept(f,t,variant),earlyHigh=earlier<t;
+ if(snapAt!=null)g.snap=true;
+ const variant=g.snap?'s':k==='s'&&point.y>1.99?(selectedJump||f.takeoff||smashStyle(point,f)):k==='c'&&point.y>1.99?'c':null;
+ const earlier=overheadIntercept(f,t,variant),earlyHigh=earlier<t||g.snap&&earlier<f.contact;
  if(earlyHigh){
   // The shuttle is farther forward at the earlier contact. Move the last
   // plant with it, limiting the correction for a late or stretched return.
@@ -10338,13 +10526,13 @@ function strike(k,target,selectedJump=null){
   if(netReach(current))pending.atClick=current
  }
  swing={kind:k,elapsed:0,wind:t-f.elapsed,point:path(f,t),serve:false,late:pending.late,g};
- tip=names[k]+'　'+Math.round(g.power*100)+'%';showTiming(f);
+ tip=(g.snap?'点杀':names[k])+'　'+Math.round(g.power*100)+'%';showTiming(f);
 }
 function tryReturn(f){
  let point=path(f,pending.t);
- const extra=pending.earlyHigh?(pending.variant==='jump'?.42:.10):0;
+ const extra=pending.earlyHigh&&!pending.stroke?.snap?(pending.variant==='jump'?.42:.10):0;
  const gap=rangeTo(extra?point.clone().addScaledVector(up,-extra):point);
- const overhead=!lowReturn(f)&&point.y>=1.99&&!pending.seeking&&gap<=1.36&&point.y<=2.82+extra&&
+ const overhead=(!lowReturn(f)||pending.stroke?.snap)&&point.y>=1.99&&!pending.seeking&&gap<=1.36&&point.y<=2.82+extra&&
   (point.y<=2.33||action||gap<=1.12);
  if(!overhead){
   // Accept the displayed contact if wrist preparation carried the cork
@@ -10363,6 +10551,7 @@ function tryReturn(f){
     pending=null;swing=null;miss='没赶到，球已落地';return false
    }
   }
+  checkSnapContact(point);
   if(!lowReturn(f)&&point.y<1.99){
    pending.k=({s:'j',c:'a',k:'h',v:'d',b:'d',l:'d'})[pending.k]||pending.k;
    swing.kind=pending.k;
@@ -10634,11 +10823,11 @@ function flare(x,y,size,c,opacity){
 }
 // The pad, keyboard and the ring on the court use the same release window.
 // Jump preparation finishes earlier than the racket's contact with the bird.
-const releaseStart=(f,k)=>k==='s'&&f.point.y>1.99?.39:.10;
+const releaseStart=(f,k)=>k==='q'?attackLead(f,k)+.035:k==='s'&&f.point.y>1.99?.39:.10;
 function releaseBeat(f,k,charge){
  if(!f||!k||!(charge>0)||f.netFault||f.left)return false;
  const left=f.ideal-f.elapsed;
- const end=k==='s'&&f.point.y>1.99?.26:(f.front||midFeed(f))?.018:-.035;
+ const end=k==='q'?attackLead(f,k)-.09:k==='s'&&f.point.y>1.99?.26:(f.front||midFeed(f))?.018:-.035;
  return left>end&&left<=releaseStart(f,k)
 }
 
@@ -10652,8 +10841,8 @@ function smashRelease(f){
  const variant=f.smash.variant;
  const weight=variant==='jump'?1:variant==='single'?.86:variant==='c'?.6:.74;
  const charge=unit(f.g.charge??0);
- const punch=f.accelerated?.51:(.16+.13*charge)*unit(f.quality);
- const span=min(.24,f.contact,f.minReturn??Infinity);
+ const punch=f.accelerated?.51:((f.g.snap?.30:.16)+.13*charge)*unit(f.quality);
+ const span=min(f.g.snap?.16:.24,f.contact,f.minReturn??Infinity);
  const pace=w.speed*w.rate;
  // Short kills have less room for drag. A powered rear-court smash
  // already starts faster, so give it less extra speed off the strings.
@@ -10694,6 +10883,7 @@ function smashStop(f){
  if(quietFX||!air.real||(typeof teamOnline!=='undefined'&&teamOnline)||
     (typeof duo!=='undefined'&&duo.watch))return 0;
  const weight=unit(f.g?.charge??0)*unit(f.quality);
+ if(f.g?.snap)return .022+.006*weight+(f.padAttack==='timed'?.007:0)+(f.g.strings?.dwell||0);
  const variant=f.smash?.variant;
  const extra=variant==='jump'?.034:variant==='single'?.027:.017;
  return .032+.012*weight+(f.padAttack==='timed'?extra:0)+(f.g?.strings?.dwell||0)
@@ -11104,9 +11294,9 @@ function plannedSmash(f){
  if(!q||f.contact-f.elapsed>.88)return null;
  if(!q.style){
   const kind=q.k||(q.mode?resolveShots(f,q.target).attack:'');
-  q.style=kind==='s'&&f.point.y>1.99?q.variant||smashStyle(f.point,f):'none';
+  q.style=kind==='q'?'s':kind==='s'&&f.point.y>1.99?q.variant||smashStyle(f.point,f):'none';
   // The strike keeps the takeoff the legs have already begun.
-  f.takeoff=q.style==='none'?null:q.style
+  f.takeoff=kind==='q'||q.style==='none'?null:q.style
  }
  if(q.style!=='jump'&&q.style!=='single')return null;
  return {style:q.style,at:overheadIntercept(f,f.contact,q.style)}
@@ -11133,7 +11323,7 @@ function smashFlight(f,variant,netU){
  f.netTime=netU*f.duration;
  // Solve the drop at the tape and at landing. y(q) decreases throughout;
  // feather drag makes the last part steeper than the first.
- const drop=a.y-b.y,gate=(g.playerShot?1.625:1.57)+({jump:.045,single:.065,s:.09,c:.105}[variant])+.09*(1-quality);
+ const drop=a.y-b.y,gate=(g.playerShot?1.625:1.57)+({jump:.045,single:.065,s:g.snap?.035:.09,c:.105}[variant])+.09*(1-quality);
  const available=a.y-gate;
  const exponent=max(3.6,Math.log(available*.54/drop)/Math.log(q));
  const late=q**exponent;
