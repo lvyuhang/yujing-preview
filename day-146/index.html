@@ -1277,10 +1277,8 @@ function openCurtain(info){
 #stage #filmEntry{z-index:11;visibility:visible!important;background:#e1f558;color:#102122;box-shadow:0 2px 7px #0c1b3345}
 #stage #filmEntry svg{height:18px;width:18px;fill:currentColor}
 #stage>#filmEntry{position:absolute;top:var(--top);right:calc(var(--right) + 144px)}
-#stage>#filmEntry[data-where=result]{right:var(--right)}
-#stage #tools #filmEntry{height:35px;font-size:13px;padding:0 10px}
-#stage.compact #tools #filmEntry{height:30px;font-size:11px;padding:0 6px}
 #stage.compact>#filmEntry{height:32px;font-size:12px;right:calc(var(--right) + 122px)}
+#stage>#filmEntry[data-where=result]{left:var(--left);right:auto}
 #stage.filmOn::after{content:none}
 #stage.filmOn>:not(.courtView):not(#filmHUD){display:none!important}
 #stage.filmOn>.courtView{visibility:visible!important;transform:none!important;display:block!important}
@@ -1298,6 +1296,11 @@ function openCurtain(info){
 #filmHUD .filmName{display:grid;gap:5px;text-shadow:0 1px 5px #001226bb;border-left:4px solid #dff353;padding:1px 0 2px 11px}
 #filmHUD .filmName small{font-size:13px;color:#f2ff9f;letter-spacing:.04em}
 #filmHUD .filmName b{font-size:clamp(18px,calc(var(--gh)*.04),26px);font-weight:800}
+#filmHUD #filmChapters{display:flex;gap:3px;background:#041523d9;padding:3px;border-radius:10px;pointer-events:auto}
+#stage #filmHUD #filmChapters button{font-variant-numeric:tabular-nums;width:42px;height:34px;padding:0}
+#stage #filmHUD #filmChapters button:not([aria-pressed=true]){background:transparent}
+#filmHUD #filmStats{margin-left:auto}
+#filmHUD #filmStats:not([hidden])+#filmClose{margin-left:0}
 #filmHUD .filmBottom{bottom:var(--bottom);flex-direction:column;gap:8px}
 #filmHUD .filmModes{display:flex;gap:3px;align-items:center;background:#041523df;border-radius:11px;padding:4px;pointer-events:auto}
 #stage #filmHUD .filmModes button:not([aria-pressed=true]){background:transparent}
@@ -1324,6 +1327,10 @@ function openCurtain(info){
  #filmHUD .filmTop{top:var(--top)}
  #filmHUD .filmName small{font-size:11px}
  #filmHUD .filmName b{font-size:17px}
+ #filmHUD .filmTop{gap:6px}
+ #stage #filmHUD #filmChapters button{font-size:12px;width:33px;height:29px}
+ #filmHUD #filmStats{position:absolute;right:0;top:39px}
+ #filmHUD #filmStats:not([hidden])+#filmClose{margin-left:auto}
  #filmStats{font-size:11px;padding:7px}
 }
 
@@ -1391,7 +1398,6 @@ function openCurtain(info){
 #stage.mobile #tools #liveLens{min-width:52px}
 #stage.filmOn #parkStats{display:none!important}
 #stage.mobile #parkStats:not(.overview){pointer-events:none}
-#stage.mobile[data-phase=ready] #tools:has(#filmEntry:not([hidden])) #dormPicker{display:none!important}
 #stage.mobile.short[data-phase=ready] #parkStats:not(.overview){top:calc(var(--top) + 76px)}
 </style>
 <main id="stage">
@@ -17955,11 +17961,11 @@ function replayActors(T,sources){
   dispose(){actors.removeFromParent();for(const m of owned)m.dispose()}
  }
 }
-// Two bounded buffers: the previous point stays watchable while the next is played.
+// One live tape and up to three clips fit in the old 2 x 372 frame budget.
 // Clock time is simulation time rather than rAF time, so hit-stop cannot skew contact.
 function pointTape(rig){
- const slots=372,stride=rig.width,values=new Float32Array(stride*slots),times=new Float64Array(slots);
- let count=0;
+ const slots=186,stride=rig.width,values=new Float32Array(stride*slots),times=new Float64Array(slots);
+ let count=0,next=0;
  function stamp(i){return times[i%slots]}
  function frames(t){
   let lo=Math.max(0,count-slots),hi=count-1;
@@ -17970,9 +17976,12 @@ function pointTape(rig){
  return {
   get first(){return stamp(Math.max(0,count-slots))},get last(){return stamp(count-1)},get count(){return Math.min(count,slots)},
   get bytes(){return values.byteLength+times.byteLength},
-  clear(){count=0},
+  clear(){count=next=0},
   add(t,force=false){
-   if(count&&(t<=stamp(count-1)||!force&&t-stamp(count-1)<.014))return;
+   if(count&&(t<=stamp(count-1)||!force&&t<next-.001))return;
+   // Hold 30 Hz across refresh rates. Insert extra samples at actual contacts.
+   if(!count||t-next>.03)next=t+1/30;
+   else if(t>=next-.001)next+=1/30;
    times[count%slots]=t;rig.record(values,count%slots*stride);count++
   },
   read(t,offset,v=new T.Vector3()){
@@ -17995,89 +18004,154 @@ const campusFilm=(()=>{
  const modes=['导播','后场','场边','网前','对手','俯视','跟拍'];
  hud.innerHTML=`<div class="filmTop">
   <div class="filmName"><small id="filmTag"></small><b id="filmCaption"></b></div>
+  <div id="filmChapters" role="group" aria-label="切换精彩回合" hidden></div>
   <div id="filmStats" hidden></div>
-  <button type="button" id="filmClose">继续比赛</button></div>
+  <button type="button" id="filmClose">返回结算</button></div>
   <div class="filmCentre" id="filmLoading">正在加载 3D 球场…</div>
   <div class="filmBottom"><div id="filmTimeline">
    <button id="filmAgain" aria-label="从头回放">${icon('M12 4a8 8 0 1 1-7.75 10h2.14A6 6 0 1 0 8 7.55L11 11H3V3l3.47 3.12A7.94 7.94 0 0 1 12 4z')}</button>
    <button id="filmPlay">暂停</button>
    <div class="filmRail"><div id="filmMarks"></div><input id="filmSlider" aria-label="回放进度" type="range" min="0" max="1000" step="1" value="0"></div>
-   <span id="filmTime"></span><button id="filmHit">触球</button><button id="filmRate">0.5×</button>
+   <span id="filmTime"></span><button id="filmHit">触球</button><button id="filmRate">变速</button>
   </div>
   <div class="filmModes">${modes.map((name,i)=>'<button data-view="'+i+'">'+name+'</button>').join('')}</div>
   <div id="filmHint">拖动画面旋转视角</div></div>`;
  stage.append(entry,hud);
  const tag=$('filmTag'),caption=$('filmCaption'),close=$('filmClose'),loading=$('filmLoading'),stats=$('filmStats');
- const play=$('filmPlay'),rate=$('filmRate'),slider=$('filmSlider'),time=$('filmTime'),marks=$('filmMarks'),hint=$('filmHint');
+ const play=$('filmPlay'),rate=$('filmRate'),slider=$('filmSlider'),time=$('filmTime'),marks=$('filmMarks'),hint=$('filmHint'),chapters=$('filmChapters');
  const buttons=[...hud.querySelectorAll('[data-view]')],perf=parkPerf;
  const lens=new T.PerspectiveCamera(43,1,.04,80);
  let glint=null,venue=null,loadingWorld=null,session=false,page='',valid=false,failed=false,rig=null,record=null,done=null;
- let last=null,hits=[],pending=null,previousPhase='',lastVisibility='';
- let open=false,tour=false,wasPaused=false,playing=true,rateIndex=1,view=0,head=0,prevTime=0,angle=0,pitch=0;
+ let last=null,hits=[],pending=null,previousPhase='',contact=false;
+ const reel=[];
+ let chapter=0;
+ let open=false,tour=false,wasPaused=false,playing=true,rateIndex=0,view=0,head=0,prevTime=0,angle=0,pitch=0;
  let imageKey='',drag=null,showTime=0,stamp='';
- const rates=[.25,.5,1],dorm=m=>!!dayVenue(m);
+ const rates=[0,1,.5,.25],dorm=m=>!!dayVenue(m);
+ function release(){
+  rig?.dispose();rig=record=done=last=null;reel.length=0;
+  chapters.replaceChildren();session=false;previousPhase='';clearPoint()
+ }
  function reset(m){
-  session=dorm(m);last=pending=null;hits=[];failed=false;previousPhase='';
-  if(rig){rig.dispose();rig=null;record=done=null}
+  release();session=dorm(m);failed=false;
   updateEntry()
  }
  function updateEntry(){
-  const type=!valid?'':page==='ready'?'tour':last&&!pending&&((!page&&(state==='ready'||state==='point'))||page==='pause'||page==='result')?'replay':'';
-  const key=type+'/'+(page||'game');
-  if(lastVisibility===key)return;lastVisibility=key;
-  entry.hidden=!type;
-  if(!type)return;
-  entry.innerHTML=movie+(type==='tour'?'看球场':'精彩回放');
-  entry.dataset.where=page||'game';
-  if(!page)$('tools').prepend(entry);else stage.append(entry)
+  entry.hidden=!valid||!(page==='ready'||page==='result'&&reel.length>0);
+  if(entry.hidden)return;
+  entry.innerHTML=movie+(page==='ready'?'看球场':'精彩集锦 · '+reel.length+' 回合');
+  entry.dataset.where=page;
+  stage.append(entry)
  }
  function screen(name,m){
   page=name;valid=dorm(m);
-  if(!valid||name==='ready'){
-   session=false;last=null;pending=null;hits=[];
-   if(rig){rig.dispose();rig=null;record=done=null}
-  }
+  if(!valid||name==='ready')release();
+  else if(name==='result'||name==='between')savePoint();
   updateEntry()
  }
  function hit(f,names){
   if(!session||!valid||failed)return;
-  const kind=f.smash?.variant||f.k;
-  hits.push({t:clock,side:f.incoming?1:0,k:kind,label:f.serving?'发球':names[kind]||names[f.k]||'回球',point:f.a.clone(),smash:style(f.k)==='s'});
-  if(hits.length>32)hits.shift();
+  const k=f.smash?.variant||f.strokeKind||f.k,prev=hits[hits.length-1],side=f.incoming?1:0;
+  const smash=!f.serving&&k!=='p'&&style(f.k)==='s';
+  hits.push({t:clock,side,k,point:f.a.clone(),serve:!!f.serving,smash,speed:f.smash?.speed||0,
+   label:f.serving?'发球':names[k]||names[f.k]||'回球',
+   block:!!prev?.smash&&prev.side!==side,save:!!f.g?.rescue||!f.serving&&f.a.y<.56,
+   line:!!f.b&&(Math.abs(f.b.x)>2.38||Math.abs(f.b.z)>6.48)});
+  contact=true;
+  if(hits.length>32)hits.shift()
  }
  function point(won){
-  if(session&&valid&&!failed)pending={won,t:clock,count:rally,score:[scores[0]+(won?1:0),scores[1]+(won?0:1)]}
+  if(!session||!valid||failed)return;
+  const score=[scores[0]+(won?1:0),scores[1]+(won?0:1)];
+  const close=Math.abs(score[0]-score[1])<=2&&Math.max(...score)>=pointLimits[pointsMode]-1;
+  pending={won,t:clock,count:rally,score,close,game:seriesMode?games[0]+games[1]+1:0}
  }
  function clearPoint(){
-  record?.clear();hits=[];pending=null;
+  record?.clear();hits=[];pending=null;contact=false
+ }
+ // Rank only action visible in this clip. Never describe a fault as a winning shot.
+ function highlight(p,tape){
+  const tail=tape.last,shots=hits.filter(h=>h.t>=tape.first-.06&&h.t<=tail);
+  if(!shots.length||tail-tape.first<.2)return;
+  const end=shots[shots.length-1],winner=p.won?0:1,clean=end.side===winner;
+  if(!clean&&p.count<=2)return;
+  const rallyShots=shots.filter(h=>!h.serve&&(clean||h!==end));
+  const defense=rallyShots.filter(h=>h.block||h.save);
+  const peak=rallyShots.reduce((a,h)=>h.speed>(a?.speed||0)?h:a,null);
+  const finish=clean&&end.smash,net=rallyShots.filter(h=>Math.abs(h.point.z)<2.07).length;
+  const block=defense.slice().reverse().find(h=>h.block&&h.side===winner);
+  const save=defense.slice().reverse().find(h=>h.save);
+  const kill=finish?end:block||save||peak||rallyShots[rallyShots.length-1]||end;
+  const type=block?'接杀反击':finish?(end.k==='jump'?'跳杀得分':'杀球得分'):
+   save?'低位救球':net>=2?'网前争夺':p.count>=6?'多拍拉锯':peak?'重杀对抗':
+   end.serve?'发球得分':clean&&end.line?'落点刁钻':p.close?'关键分':kill.label;
+  // A routine two-shot point should not displace a sustained exchange
+  // just to balance the two winners. A decisive return can still qualify.
+  const rank=Math.min(p.count,14)*2.5+(p.count>=4?5:0)+Math.min(defense.length,2)*6
+   +(block?5:0)+(peak?Math.min(peak.speed/15,6):0)+(finish?5:0)+(net>=2?4:0)
+   +(clean?end.line?4:2:-3)+(p.close?5:0);
+  const begin=Math.max(tape.first,shots[0].t-.46);
+  return {...p,tape,shots,kill,type,rank,begin,tail}
+ }
+ function savePoint(){
+  if(!pending)return;
+  const clip=record?.count>=3&&highlight(pending,record);
+  if(clip){
+   // Appending then dropping one keeps the finalists in match order. Prefer
+   // variety when two rallies are close. A service ace is a fallback only.
+   reel.push(clip);
+   let spare=null;
+   if(reel.length>3||reel.length>1&&reel.some(c=>c.count===1)){
+    const value=c=>c.count===1?-100+c.rank:c.rank
+     -(reel.some(other=>other!==c&&other.type===c.type)?3:0)
+     +(reel.every(other=>other===c||other.won!==c.won)?2:0);
+    const weakest=reel.reduce((a,b)=>value(a)<=value(b)?a:b);
+    spare=reel.splice(reel.indexOf(weakest),1)[0].tape
+   }
+   // Hand off the current ring without copying any pose data.
+   record=spare||pointTape(rig)
+  }
+  clearPoint()
  }
  function capture(){
   if(!session||!valid||failed||open||page&&page!=='intro')return;
   try{
    if(state!==previousPhase){
-    if(state==='ready')clearPoint();
-    previousPhase=state;updateEntry()
+    if(state==='ready'){if(pending)savePoint();else clearPoint()}
+    previousPhase=state
    }
    if(state==='ready'||(state==='point'||state==='end')&&!pending)return;
    if(!rig){
     const groups=[avatar,opponentAvatar].map(a=>a.model.children.find(g=>g.visible&&g.children.some(o=>o.material?.uniforms?.rows)));
     if(!groups.every(Boolean))return;
-    rig=replayActors(T,groups);record=pointTape(rig);done=pointTape(rig)
+    rig=replayActors(T,groups);record=pointTape(rig)
    }
    if(!rig.sources.every(g=>g.visible))return;
-   record.add(clock,clock===hits[hits.length-1]?.t);
-   if(!pending||clock<pending.t+.31)return;
-   if(record.count<3||!hits.length){clearPoint();return}
-   const tail=record.last,from=max(record.first,tail-5.9);
-   const shots=hits.filter(h=>h.t>=from&&h.t<=tail);
-   if(!shots.length){clearPoint();return}
-   const kill=shots.slice().reverse().find(h=>h.smash&&h.t>=tail-2.35)||shots[shots.length-1];
-   const begin=max(from,min(kill.t-1.14,tail-2.95));
-   [done,record]=[record,done];last={...pending,begin,tail,kill,shots:shots.filter(h=>h.t>=begin)};
-   clearPoint();updateEntry();
+   record.add(clock,contact);contact=false;
+   if(pending&&clock>=pending.t+.31)savePoint()
   }catch(e){
-   failed=true;console.error('Replay capture disabled',String(e));entry.hidden=true
+   failed=true;pending=null;console.error('Replay capture disabled',String(e));entry.hidden=true
   }
+ }
+ function selectClip(i){
+  chapter=i;last=reel[i];done=last.tape;head=last.begin;playing=true;
+  prevTime=0;angle=pitch=0;imageKey='';drag=null;
+  tag.textContent=(last.game?'第'+last.game+'局  ·  ':'')+last.score.join('  –  ')+'   ·   '+last.count+' 拍'+(last.count>last.shots.length?' · 末段':'');
+  caption.textContent=last.type+'  ·  '+playerNames[last.kill.side?opponentStyle:playerStyle];
+  for(const [k,b] of [...chapters.children].entries())b.setAttribute('aria-pressed',String(k===i));
+  marks.innerHTML=last.shots.map(h=>'<i style="left:'+100*unit((h.t-last.begin)/(last.tail-last.begin))+'%" class="'+(h===last.kill?'focus':'')+'"></i>').join('');
+  hint.textContent='拖动画面可旋转视角';
+  paintControls()
+ }
+ function buildChapters(){
+  chapters.replaceChildren();
+  reel.forEach((clip,i)=>{
+   const b=document.createElement('button');
+   b.type='button';b.textContent=String(i+1).padStart(2,'0');
+   b.setAttribute('aria-label','第'+(i+1)+'个回合，'+clip.type+'，'+clip.score.join(' 比 '));
+   b.onclick=()=>selectClip(i);chapters.append(b)
+  });
+  selectClip(0)
  }
  function select(i,again=false){
   view=i;angle=pitch=0;
@@ -18087,8 +18161,8 @@ const campusFilm=(()=>{
  }
  function paintControls(){
   const end=!tour&&head>=last.tail-.001;
-  play.textContent=end?'重播':playing?'暂停':'播放';
-  rate.textContent=rates[rateIndex]+'×';
+  play.textContent=end?(chapter+1<reel.length?'下一段':'重播'):playing?'暂停':'播放';
+  rate.textContent=rateIndex?rates[rateIndex]+'×':'变速';
   if(!tour){
    const t=unit((head-last.begin)/(last.tail-last.begin));
    slider.value=Math.round(t*1000);slider.style.setProperty('--progress',100*t+'%');
@@ -18107,19 +18181,21 @@ const campusFilm=(()=>{
   loading.hidden=true;prevTime=showTime=0;if(perf)parkArt.rates.startFilm();
   imageKey='';stats.hidden=!perf;stats.textContent='';hud.classList.add('loaded');paintControls()
  }
- // Saving a point only refreshes the entry. Viewing it always takes a tap.
+ // Only an explicit tap on the results page can start the reel.
  entry.onclick=()=>{
   const preview=page==='ready';
-  if(open||!valid||!preview&&!last)return;
+  if(open||!valid||!preview&&(page!=='result'||!reel.length))return;
   open=true;tour=preview;wasPaused=paused;paused=true;
   clearKeys();stage.classList.add('filmOn');hud.hidden=false;
   loading.hidden=false;loading.textContent='正在加载 3D 球场…';hud.classList.remove('loaded');
-  tag.textContent=tour?(parkArt.id==='park'?'01':'06')+'   /   '+parkArt.name():'精彩回放   /   '+last.score.join('  –  ')+'   ·   '+last.count+' 拍';
-  caption.textContent=tour?(parkArt.id==='park'?'清晨 · 湖畔球场':'午后 · 六号楼'):playerNames[last.kill.side?opponentStyle:playerStyle]+'  ·  '+last.kill.label;
-  close.textContent=tour?'返回上场页':page==='result'?'返回结算':page==='pause'?'返回暂停':'继续比赛';
+  close.textContent=tour?'返回上场页':'返回结算';
   $('filmTimeline').hidden=tour;buttons[0].textContent=tour?'环绕':'导播';
-  head=tour?0:last.begin;rateIndex=1;playing=true;drag=null;hint.textContent='拖动画面可旋转视角';
-  if(!tour)marks.innerHTML=last.shots.map(h=>'<i style="left:'+100*(h.t-last.begin)/(last.tail-last.begin)+'%" class="'+(h===last.kill?'focus':'')+'"></i>').join('');
+  head=0;rateIndex=0;playing=true;drag=null;hint.textContent='拖动画面可旋转视角';
+  chapters.hidden=tour;
+  if(tour){
+   tag.textContent=(parkArt.id==='park'?'01':'06')+'   /   '+parkArt.name();
+   caption.textContent=parkArt.id==='park'?'清晨 · 湖畔球场':'午后 · 六号楼'
+  }else buildChapters();
   select(0);
   if(venue&&venue.key===parkArt.id){setup();return}
   const key=parkArt.id;venue=glint=null;
@@ -18135,21 +18211,21 @@ const campusFilm=(()=>{
   open=false;drag=null;hud.hidden=true;stage.classList.remove('filmOn');paused=wasPaused;if(perf)parkArt.afterFilm();
   if(rig)rig.actors.visible=false;
   backdropDirty=true;prev=performance.now();lastSample=elapsedSample=samples=0;
-  if(!page||page==='pause')castCourt(0);
-  else presentPaused();
+  presentPaused();
   updateEntry()
  }
  entry.onpointerdown=e=>e.stopPropagation();
  close.onclick=exit;
  function toggle(){
   if(tour)return;
-  if(head>=last.tail-.001){head=last.begin;playing=true}else playing=!playing;
+  if(head>=last.tail-.001)selectClip((chapter+1)%reel.length);
+  else playing=!playing;
   paintControls()
  }
  play.onclick=toggle;
- $('filmAgain').onclick=()=>{head=last.begin;playing=true;paintControls()};
+ $('filmAgain').onclick=()=>selectClip(0);
  rate.onclick=()=>{rateIndex=(rateIndex+1)%rates.length;paintControls()};
- $('filmHit').onclick=()=>{head=last.kill.t;playing=false;paintControls()};
+ $('filmHit').onclick=()=>{head=max(last.begin,last.kill.t);playing=false;paintControls()};
  slider.oninput=()=>{head=mix(last.begin,last.tail,+slider.value/1000);playing=false;paintControls()};
  for(const [i,b] of buttons.entries())b.onclick=()=>select(i,true);
  hud.onpointerdown=e=>{
@@ -18218,7 +18294,7 @@ const campusFilm=(()=>{
    fromCut=head-last.kill.t;
    if(mode===0){
     const short=Math.abs(last.kill.point.z)<2.07;
-    mode=fromCut<-.83?1:fromCut<.17?(short?3:2):4
+    mode=fromCut<-.65?(chapter===1?5:1):fromCut<.17?(short?3:2):fromCut<1.4?4:1
    }
   }
   const hero=m===1?home:away;
@@ -18292,8 +18368,12 @@ const campusFilm=(()=>{
   prevTime=now;
   if(tour&&!drag&&!angle&&!pitch)showTime+=dt;
   if(!tour&&playing&&!drag){
-   head=min(last.tail,head+dt*rates[rateIndex]);
-   if(head>=last.tail)playing=false;
+   const slow=head>=last.kill.t-.32&&head<last.kill.t+.21;
+   head=min(last.tail,head+dt*(rates[rateIndex]||(slow?.5:1)));
+   if(head>=last.tail){
+    if(chapter+1<reel.length)selectClip(chapter+1);
+    else playing=false
+   }
    paintControls()
   }
   // A paused replay can sit open for minutes. The browser retains the last
@@ -19024,7 +19104,7 @@ const edition=(()=>{
     <div class="modes">
      ${menuRow('data-go="quick"','single','快速单打',q?'续赛 '+scoreText(q):'对战电脑')}
      ${menuRow('data-go="pairs"','pair','双打','自由组队 · V5')}
-     ${menuRow('data-go="arena"','pin','3D 球场','多机位回放')}
+     ${menuRow('data-go="arena"','pin','3D 球场','赛后精彩集锦')}
     </div>
    </section>`]
  };
@@ -19046,7 +19126,7 @@ screens.arena=()=>[court('shade-all'),`${back('实时 3D 球场')}
    <small>${s.when}　/　${s.points} 分一局</small><b>${s.place} ${icon('arrow')}</b>
   </button>`
  }).join('')}</div>
- <p class="dayTips">赛前可切换原版　·　暂停可看精彩回放和帧率</p>`];
+ <p class="dayTips">赛前可切换原版　·　暂停看帧率　·　赛后点开精彩集锦</p>`];
 
  screens.league=()=>{
   const n=pick??now(),s=leagueStops[n-1],open=n<=now(),won=done(n),r=saved('stop'+n);
