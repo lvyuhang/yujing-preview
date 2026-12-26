@@ -21071,7 +21071,7 @@ function frame(now){
  if(cNight&&campusFilm.run(now)){prev=now;requestAnimationFrame(frame);return}
  // Keep a full-rate input loop. Save power only after an idle service setup.
  const resting=touchUI&&state==='ready'&&!server&&!paused&&!isHidden()&&
-  !graphicsLost&&!backdropDirty&&stick.id===null&&!heldMoves.size&&!route&&me.run<.01;
+  !graphicsLost&&!backdropDirty&&strokeTouch.id===null&&stick.id===null&&!heldMoves.size&&!route&&me.run<.01;
  if(!resting)idleSince=0;
  else if(!idleSince)idleSince=now;
  else if(now-idleSince>1200){
