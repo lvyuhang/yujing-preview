@@ -1314,6 +1314,20 @@ h2.back{left:48px}
  }
  #stage.mobile:has(#duoPause:not([hidden])) #trialTag{display:none}
 }
+/* Keep the scores, faces and energy bars in fixed columns through a rally.
+   Restore the second line between rallies. */
+@media (pointer:coarse){
+ #stage#stage.mobile:is([data-phase=ready],[data-phase=serve],[data-phase=live]){
+  & #trialTag{top:1px!important;padding-block:2px!important}
+  & :is(#duoBoard,#board){padding:4px 5px 5px;--face:20px;column-gap:3px}
+  & :is(.pair,.sideScore){gap:3px}
+  & .pair span{width:18px;height:18px}
+  & .pair span+span{margin-left:-5px}
+  & #pair1{padding-left:3px}
+  & :is(.pair,.sideScore) b{font-size:20px;min-width:25px}
+  &:not([data-phase=ready]) :is(#pairInfo,#matchInfo){display:none}
+ }
+}
 </style>
 <style>/* Flat match chrome. Keep the actual court, HUD anchors and hit regions. */
 #stage{
@@ -4300,8 +4314,7 @@ const limited=smallDevice||softwareGPU||safeGraphics||renderer.capabilities.maxT
 const leanTextures=qualityMode===1||(qualityMode===0&&limited);
 courtStartup.phase('scene');
 mountCourt(renderer.domElement);world.add(cam);
-// Set once on layout. Recede along the centre line and use a longer lens
-// so the far court fills more of the frame without widening the near corners.
+// Fit one perspective on layout. Leave the near corners between thumb lanes.
 let phoneLens=null;
 function phoneCourtLens(doubles){
  if(!touchUI||viewH>550||aspect<1.52||navigator.maxTouchPoints<1||matchMedia('(pointer:coarse)').matches!==true)return null;
@@ -4311,12 +4324,25 @@ function phoneCourtLens(doubles){
  const left=max(15,inset('--l'),viewW*.027)+(viewH<340||viewW<670?68:78)+parseFloat(css.getPropertyValue('--joy'))/2+6;
  const half=viewW/2-max(left,right,stage.rail);
  if(half<viewH*.29)return null;
- const width=min(doubles?1.13:1.15,half*2/viewH*(doubles?1:3.05/2.59));
- const y=clamp(10.82+(1.115-width)*15,10.28,16.1);
- // At z=32 the near line is 25.3 m away. Solve its width and put
- // it 43.6% below centre using a single undistorted perspective.
- const angle=Math.asin(.436*6.1/(Math.hypot(y,25.3)*width));
- return {half,y,pitch:Math.atan2(y,25.3)-angle,span:Math.tan(angle)/.436}
+ // The two keys need more room than the stick. Borrow only the unused
+ // part of the left lane. Neither control nor its hit region moves.
+ const extra=clamp((viewW/2-left-half)*.5,0,.042*viewH);
+ const line=doubles?3.05:2.59;
+ const width=min(doubles?1.21:1.19,(half+extra)*2/viewH*3.05/line);
+ const x=max(0,line-half*6.1/(width*viewH));
+ const z=doubles?42:40,d=z-6.7,foot=.963;
+ // Solve the floor and the rear head together. Width is in screen heights.
+ // A ray through a head at 1.85 m must stay below the top trial label.
+ const pitchAt=y=>Math.atan2(y,d)-Math.asin((foot-.5)*6.1/(Math.hypot(y,d)*width));
+ let lo=0,hi=d*.58;
+ const room=foot-max(.075,30/viewH);
+ for(let i=0;i<16;i++){
+  const y=(lo+hi)/2,p=pitchAt(y);
+  const depth=(d+13.4)*Math.cos(p)+(y-1.85)*Math.sin(p);
+  if(width*(13.4*y+1.85*d)>6.1*depth*room)hi=y;else lo=y
+ }
+ const pitch=pitchAt(lo);
+ return {half,x,y:lo,z,pitch,span:6.1/(width*(d*Math.cos(pitch)+lo*Math.sin(pitch)))}
 }
 
 let aspect,fovScale,frameWidth;
@@ -7742,7 +7768,7 @@ function setFrame(scale){
 }
 function resetCamera(){
  if(phoneLens&&steady){
-  cam.position.set(0,phoneLens.y,32);
+  cam.position.set(phoneLens.x,phoneLens.y,phoneLens.z);
   cam.rotation.set(-phoneLens.pitch,0,0,'YXZ');cam.updateMatrixWorld(true);return
  }
  if(touchUI)cam.position.set(0,7.85,20.8);else cam.position.set(0,5.22,13.45);cam.rotation.set(touchUI?-.374:-.431,0,0,'YXZ');cam.updateMatrixWorld(true)
@@ -8998,7 +9024,7 @@ const directionCodes={KeyW:'up',KeyS:'down',KeyA:'left',KeyD:'right',ArrowUp:'up
 // only a chase goes beyond it.
 // Local CPU matches share a pace profile. The route owns the fixture.
 const storyAI=(()=>{
- let station=0,grade=0,pressure=0,tier=null,coached=false;
+ let station=0,grade=0,pressure=0,tier=null,coached=false,previous=null;
  // Sample once per local match. The legacy tables and saved fixtures stay
  // three-wide. Tier 3 uses the challenge physics plus stronger CPU decisions.
  function offline(){
@@ -9013,6 +9039,7 @@ const storyAI=(()=>{
   return Number.isInteger(value)&&value>=0&&value<=3?value:null
  }
  function set(stop,level,local=false){
+  previous=null;
   local=local&&offline();
   tier=local?localTier():null;
   const selected=Math.min(2,Math.max(0,tier??(Number.isInteger(level)?level:0)));
@@ -9071,7 +9098,49 @@ const storyAI=(()=>{
   base[0]*=1-(style(f.k)==='k'?.69:.32)-.23*pressure;
   if(style(f.k)==='k')base[0]+=.14*pressure*f.point.x
  }
+ // The park regular plays the runner, not the next input. f.a is the
+ // contact we just saw. Nothing here changes reach, timing or shot physics.
+ function parkReply(f,hitter,mate){
+  const p=f.point,h=p.y,front=p.z> -2.24,high=h>=2.03;
+  if(f.lateSave||h<.72||!f.a||!hitter||f.serving&&f.k==='k')return null;
+  const morning=station===1,kind=style(f.k),soft=morning&&pressure<.25;
+  // Even a patient player steps in on a loose net return. Sometimes let
+  // the regular tactical solver decide, particularly when under attack.
+  const loose=front&&h>1.77&&!f.serving;
+  const play=loose?.36:kind==='s'?.50:high?.77:.62;
+  if(Math.random()>play)return null;
+  const x0=f.a.x,z0=f.a.z,dx=hitter.vx||0,dz=hitter.vz||0;
+  const up=z0<2.62||hitter.z<2.62||dz< -1.1;
+  const back=z0>4.30||hitter.z>4.25||dz>1.12;
+  const shortChance=back&&!up?.76:up?.13:front?.46:.38;
+  const short=Math.random()<shortChance;
+  // Once they start recovering from the line, send one back behind them.
+  // Against a balanced player the backhand rear corner is the safer default.
+  const recovering=Math.abs(x0)>1.05&&(dx*x0<-.52||Math.abs(hitter.x)<Math.abs(x0)-.33);
+  const reverse=recovering&&Math.random()<.76;
+  let side=reverse?Math.sign(x0):Math.abs(dx)>.82?-Math.sign(dx):
+   Math.abs(hitter.x)>.75?-Math.sign(hitter.x):Math.random()<(short?.48:.69)?-1:1;
+  // Don't just play straight into the partner covering that half of the court.
+  if(mate&&mate.x*side>.55&&(short?mate.z<2.55:mate.z>4.33)&&
+     (short?hitter.z>2.65:hitter.z<4.1))side=-side;
+  const width=soft?between(1.13,1.79):between(1.35,1.88)+.36*pressure;
+  const x=side*width;
+  const cross=Math.abs(p.x-x)>1.78;
+  if(short){
+   // A low pickup from well behind the tape is a block, never an overhead cut.
+   const k=high?(cross?'b':'v'):front?(cross?'x':'n'):'d';
+   return {k,x,z:soft?between(1.29,1.64):between(1.04,1.48)}
+  }
+  // Present the same net preparation, then flick over a player creeping in.
+  const flick=!high&&h>1.21&&h<1.91&&p.z> -3.9&&
+   Math.random()<(soft?.26:up?.80:.52);
+  return {k:high?'k':flick?'t':'h',x,z:soft?between(5.18,5.77):between(5.39,5.81)+.24*pressure}
+ }
  function reply(f,pick,late){
+  if((station===1||station===10)&&!late&&strain<.85&&weariness(1)<.72){
+   const shot=parkReply(f,me,null);
+   if(shot)return shot
+  }
   const a=f.point,h=a.y,front=a.z>-2.18;
   // A compact punch is still available when a full overhead swing
   // would be late. Avoid low pickups and late saves.
@@ -9183,6 +9252,65 @@ const storyAI=(()=>{
    r.push*=1+.105*pressure
   }
  }
+ // The opening pair read the last shot that actually crossed from their side.
+ // Reassigning a receiver keeps the same turn number. Reset at each serve.
+ const mixedPark=()=>station===1&&duo.players[3]?.styleId>=2;
+ function parkCover(f){
+  if(f.serving){previous=null;return}
+  if(!f.incoming||f.by<2||f.netFault||f.out)return;
+  previous={seat:f.by,turn:rally,depth:f.b.z,kind:f.strokeKind};
+  // On a lift keep the existing side-by-side defence. Close the straight
+  // return after a drop. Whoever is already in front keeps that job.
+  const lead=duo.lead[1],front=duo.players[lead],rear=duo.players[lead^1];
+  if(duo.formation[1]==='attack'&&front&&rear&&front.z>rear.z-.45){
+   const lane=clamp(f.point.x,-2.25,2.25);
+   front.goal.x=.55*lane;
+   front.goal.z=lead===3?-1.61:-1.83;
+   rear.goal.x=.09*lane;
+   rear.goal.z=lead===3?-4.37:-4.51;
+  }else if(duo.formation[1]==='flat'&&f.by===3&&f.a.z> -2.52){
+   // A quick push from the tape: shade her own lane, let him cover the lift.
+   duo.players[3].goal.z=-2.42;
+   duo.players[2].goal.z=-3.85
+  }
+ }
+ function auntReply(f,link,last){
+  const p=f.point,high=p.y>=2.03,front=p.z> -2.47;
+  if(p.y<.76)return null;
+  const [a,b]=duo.players,side=p.x<0?-1:1;
+  const straight=side*clamp(abs(p.x),.92,1.86);
+  const roll=Math.random();
+  const send=(k,x,z)=>({k,target:v(x,.04,z),variant:null});
+  // If the opponents smash her lift back down, soften the second
+  // pickup along the line and let the nearer partner close the net.
+  if(last?.seat===3&&last.kind==='h'&&style(f.k)==='s'&&p.y>.8&&p.y<1.4&&roll<.72)
+   return send('d',straight,between(1.27,1.62));
+  // Leave some decisions to the usual doubles tactics, especially under fire.
+  if(high&&(p.z> -1.55||last?.kind==='v'||roll>(link?.44:.16)))return null;
+  if(roll>(style(f.k)==='s'?.44:link?.90:.68))return null;
+  const deep=link&&link.depth>4.75,short=link&&link.depth<2.38;
+  const open=Math.min(a.z,b.z)>2.6;
+  // When he pushes both opponents back, take pace off along the line.
+  // A low ball under pressure buys time to get back alongside each other.
+  if(p.y<1.14&&!open){
+   // A second lift to a settled pair invites another identical rally.
+   if(front&&p.y>.89&&(deep||last?.kind==='h'||last?.kind==='k'))
+    return send('n',straight,between(1.25,1.62));
+   return send('h',straight,between(5.36,5.82))
+  }
+  if(high||open&&roll<.36||deep&&front&&roll<.51)
+   return send(high?'v':front?'n':'d',straight,between(1.25,1.62));
+  if(!front&&p.y<1.35)return send('d',straight,between(1.31,1.62));
+  // She prefers the space between two defenders. A front/back pair leaves
+  // a sideline free instead. Only put away an actual floater at the net.
+  const seam=clamp((a.x+b.x)*.5,-1.56,1.56);
+  const gap=abs(a.x-b.x)>.98?seam:((a.z<b.z?a:b).x>0?-1.32:1.32);
+  const x=gap+between(-.18,.18);
+  if(front&&p.y>1.75&&short&&roll<.18+.32*pressure)
+   return send('p',x,between(2.68,3.24));
+  if(front&&!short&&roll<.14)return send('n',straight,between(1.28,1.53));
+  return send(p.y>1.36&&roll<.57?'j':'t',x,between(4.2,5.07))
+ }
  function pairCover(f){
   if(!f.incoming){
    const r=duo.players[f.owner];
@@ -9194,8 +9322,28 @@ const storyAI=(()=>{
     r.goal.z=-1.91+.32*pressure
    }
   }
+  if(mixedPark())parkCover(f)
  }
  function pairReply(r,f,choice){
+  if(mixedPark()&&!f.serving&&!f.lateSave&&energy[r.seat]>.26&&(f.by===0||f.by===1)){
+   const last=previous?.turn===rally-1?previous:null;
+   const link=last&&last.seat!==r.seat?last:null;
+   if(r.seat===3&&!choice.plant){
+    const touch=auntReply(f,link,last);
+    if(touch)return touch
+   }
+   // If her tight block drew a player in, he flicks behind that player.
+   // A partner already covering the back lane can still shut it down.
+   if(r.seat===2&&link?.depth<2.38&&f.a&&f.a.z<2.55&&f.point.y>1.08){
+    const side=f.a.x<0?-1:1,cover=duo.players[f.by^1];
+    if((cover.x*side<.54||cover.z<4.14)&&Math.random()<.62)
+     return {k:f.point.y>=2.03?'k':'h',target:v(side*between(1.24,1.74),.04,between(5.23,5.71)),variant:null}
+   }
+  }
+  if(station===1&&r.seat===2&&energy[2]>.26&&(f.by===0||f.by===1)){
+   const shot=parkReply(f,duo.players[f.by],duo.players[f.by^1]);
+   if(shot)return {k:shot.k,target:v(shot.x,.04,shot.z),variant:null}
+  }
   const p=f.point;
   if(station===1&&tier===null){
    // Give an opening rally room to develop. Change the target and shot
@@ -9996,7 +10144,8 @@ function followFlight(f,dt){
  let target=1,safe=1;
  if(state==='live'&&f){
   const y=project(bird.position).y/viewH;
-  if(y<.15)safe=(anchor-.05)/(anchor-y);
+  const top=phoneLens&&steady&&storyTrial.active?42/viewH:.05;
+  if(y<.15)safe=(anchor-top)/(anchor-y);
   if(style(f.k)==='k'){
    if(!f.crown){
     let top=Infinity;
@@ -10006,7 +10155,7 @@ function followFlight(f,dt){
     }
    }
    const crest=min(y,project(f.crown).y/viewH),fall=y-crest;
-   if(crest<.17)target=min(1,(anchor-.073)/(anchor-crest)+.17*fall+.19*fall*fall)
+   if(crest<.17)target=min(1,(anchor-max(.073,top+.018))/(anchor-crest)+.17*fall+.19*fall*fall)
   }else if(y<.19){
    target=min(1,(anchor-.112)/(anchor-y))
   }
@@ -14717,7 +14866,7 @@ for(let i=7;i<=12;i++)nodes[i].copy(local(torso(v(0,.91+[.09,.282,.408,.6,.68,.7
 for(const i of [13,17])nodes[i].lerpVectors(nodes[10],nodes[i+1],.26);
 // The solved pose, for Studio/athlete-bones.js. Read only.
 const pair=name=>[joints[name+'R'],joints[name+'L']];
-Object.assign(stance,{root,hip:hipQ,chest,thorax,look,palm:chain.handQ,racket:handle.quaternion,handle:handle.position,pinch:pinchServe?1:0,shuttleHold:handHold,
+Object.assign(stance,{root,hip:hipQ,chest,thorax,look,palm:chain.handQ,racket:handle.quaternion,handle:handle.position,pinch:pinchServe?1:0,shuttleHold:handHold,parkClock:clock,parkRelative:aim?relative:null,parkAfter:after,parkService:!!(holding||serve),parkRun:me.run||0,
  shoulders:pair('shoulder'),elbows:pair('elbow'),wrists:pair('wrist'),hips:pair('hip'),knees:pair('knee'),ankles:pair('ankle'),
  thighs:legs.map(l=>l.thigh),feet:targets.map(t=>t.footQ)});
 projectAthlete(me,nodes,gameHip);
@@ -15671,6 +15820,139 @@ function rallyStep(now,gap,continuous,dt){
 
 let firstPaint=false,prev=performance.now(),idleSince=0;
 // New player models, fetched the first time a player is on court.
+// A visual pose for the two park regulars. Do not write into the solved game
+// stance: contact, replay sampling, serving and AI all read that same object.
+function parkPose(g,elder,w,beat,board=false){
+ if(w<=0)return g;
+ const v=(x,y,z)=>g.root.clone().set(x,y,z),q=()=>g.racket.clone().identity();
+ const X=v(1,0,0),Y=v(0,1,0),Z=v(0,0,1);
+ const f={...g};
+ const lean=board?0:w,up=board?0:Math.max(0,Math.min(elder?.072:.036,(elder?.876:.852)-g.root.y));
+ const shift=v(elder?.012:-.014,up,0).multiplyScalar(lean);
+ f.root=g.root.clone().add(shift);
+ f.hips=g.hips.map(p=>p.clone().add(shift));
+ // Leave both planted feet and both leg directions to the game's solver.
+ const turn=q().setFromAxisAngle(Y,w*(elder?.095:-.13))
+  .multiply(q().setFromAxisAngle(X,w*(elder?-.073:-.046)))
+  .multiply(q().setFromAxisAngle(Z,w*(elder?.024:-.035)));
+ f.chest=g.chest.clone().premultiply(turn);
+ f.thorax=g.thorax.clone().sub(g.root).applyQuaternion(turn).add(f.root);
+ f.shoulders=g.shoulders.map(p=>p.clone().sub(g.thorax).applyQuaternion(turn).add(f.thorax));
+ f.look=g.look.clone().premultiply(q().setFromAxisAngle(Z,w*(elder?-.026:.04)));
+ const S=f.shoulders;
+ f.elbows=g.elbows.slice();f.wrists=g.wrists.slice();
+ const place=(joint,j,x,y,z)=>f[joint][j]=g[joint][j].clone().lerp(S[j].clone().add(v(x,y,z)),w);
+ // Keep the relaxed hand outside the shorts, with the wrist ahead of the hip.
+ if(elder){
+  place('elbows',1,.094,-.213,-.022);
+  place('wrists',1,.132,-.407,.157+.016*beat);
+  place('elbows',0,-.064,-.224,.054);
+  place('wrists',0,.015,-.345+.009*beat,.319)
+ }else{
+  place('elbows',1,.095,-.209,-.052);
+  place('wrists',1,.088,-.421,.10+.041*beat);
+  place('elbows',0,-.060,-.226,-.018);
+  place('wrists',0,board?-.019:.075,-.298+.019*beat,.236)
+ }
+ const arm=(p,j)=>p.wrists[j].clone().sub(p.elbows[j]).normalize();
+ f.free=g.free.clone().premultiply(q().setFromUnitVectors(arm(g,1),arm(f,1)));
+ // Rotate the hand, shaft and string bed together about the racket wrist.
+ const axis=elder?(board?v(.856,.386,.349):v(.665,.405+.047*beat,.662)):
+  (board?v(-.45,.70,.54):v(-.30,.71+.095*beat,.61));
+ const twist=q().setFromUnitVectors(Y.applyQuaternion(g.racket).normalize(),axis.normalize());
+ // On the selection camera open the string bed away from the shoulder.
+ if(elder&&board)twist.premultiply(q().setFromAxisAngle(axis,.44));
+ const motion=q().slerp(twist,w);
+ f.racket=g.racket.clone().premultiply(motion).normalize();
+ f.palm=g.palm.clone().premultiply(motion).normalize();
+ f.handle=g.handle.clone().sub(g.wrists[0]).applyQuaternion(motion).add(f.wrists[0]);
+ return f
+}
+
+// A short defensive block can put a stocky player's elbow inside the rib
+// cage. Yield with the hips and fold the elbow outside the waist. Keep the
+// original palm, wrist and racket transform through impact.
+function parkBlock(g,ease){
+ const active=1-ease(Math.abs(g.parkRelative),.28,.51);
+ if(!active)return g;
+ // During the follow-through, pivot around the existing string centre
+ // when the grip would cut through the abdomen. No change at impact.
+ const d=g.wrists[0].clone().sub(g.root);
+ if(g.parkAfter&&g.parkRelative>.041&&d.z<.158&&Math.abs(d.x)<.255&&d.y<.46){
+  const w=active*ease(g.parkRelative,.041,.068)*(1-ease(Math.abs(d.x),.16,.255))*
+   (1-ease(d.y,.31,.46))*(1-ease(d.z,.05,.158));
+  const from=g.wrists[0].clone().sub(g.handle),to=from.clone();
+  to.z+=.255;
+  const q=g.racket.clone().identity().slerp(g.racket.clone().setFromUnitVectors(from.clone().normalize(),to.normalize()),w);
+  g={...g,wrists:[from.applyQuaternion(q).add(g.handle),g.wrists[1]],
+   palm:g.palm.clone().premultiply(q),racket:g.racket.clone().premultiply(q)};
+  d.copy(g.wrists[0]).sub(g.root)
+ }
+ const compact=active*(1-ease(Math.abs(d.y-.19),.167,.365))*(1-ease(Math.abs(d.x),.17,.39))*
+  (1-ease(d.z,.298,.526))*ease(d.z,-.07,.075);
+ // In a tight cross-body pickup, the generic shoulder blade can also
+ // collapse towards the sternum. Keep the upper arm outside the chest.
+ const side=d.clone().set(-1,0,0).applyQuaternion(g.chest);
+ const width=g.shoulders[0].clone().sub(g.thorax).dot(side);
+ const spread=active*Math.min(.10,Math.max(0,.182-width))*(1-ease(d.y,.37,.62));
+ const elbow=g.elbows[0].clone().sub(g.root);
+ const tucked=active*(1-ease(Math.abs(elbow.x),.08,.195))*(1-ease(elbow.z,.14,.247))*
+  (1-ease(Math.abs(elbow.y-.31),.09,.24));
+ const low=Math.max(compact,tucked*ease(d.z,.06,.24));
+ const reach=active*(1-ease(g.root.y,.28,.48));
+ if(low+reach+spread+tucked<.001)return g;
+ const f={...g,elbows:g.elbows.slice()};
+ if(low>0){
+  const clear=g.root.clone().set(.045,0,-.093).multiplyScalar(low);
+  f.root=g.root.clone().add(clear);f.hips=g.hips.map(p=>p.clone().add(clear));
+  f.thorax=g.thorax.clone().add(clear);f.shoulders=g.shoulders.map(p=>p.clone().add(clear));
+  f.elbows[0]=g.elbows[0].clone().add(clear.set(-.14,.08,.063).multiplyScalar(low))
+ }
+ if(tucked>0){
+  const out=g.root.clone().set(-.16,.01,-.14+.29*ease(d.z,.04,.2));
+  f.elbows[0]=f.elbows[0].clone().addScaledVector(out,tucked)
+ }
+ if(spread>0){
+  if(f.shoulders===g.shoulders)f.shoulders=g.shoulders.slice();
+  f.shoulders[0]=f.shoulders[0].clone().addScaledVector(side,spread);
+  f.elbows[0]=f.elbows[0].clone().addScaledVector(side,spread)
+ }
+ if(reach>0){
+  const out=g.root.clone().set(.048,0,0).applyQuaternion(g.chest).multiplyScalar(reach);
+  f.elbows[1]=g.elbows[1].clone().add(out);
+  f.wrists=g.wrists.slice();f.wrists[1]=g.wrists[1].clone().add(out)
+ }
+ return f
+}
+
+function parkCourtPose(key){
+ if(key!=='d03'&&key!=='d04')return null;
+ const elder=key==='d03';
+ let last=-1,amount=0;
+ const ease=(x,a,b)=>{const u=Math.min(1,Math.max(0,(x-a)/(b-a)));return u*u*(3-2*u)};
+ return g=>{
+  // Keep service untouched. At contact, lock the grip, wrist and racket.
+  // A defensive block can still yield at the hips and elbow.
+  const time=g.parkClock;
+  if(time==null)return g;
+  const d=time-last,t=g.parkRelative;
+  const serving=g.parkService||g.pinch||g.shuttleHold;
+  // Never blend across the body while turning for an overhead.
+  const forward=elder?ease(g.wrists[0].z-g.root.z,-.12,.19):1;
+  const safe=serving?0:forward*(
+   t==null?1:g.parkAfter?ease(t,.09,.38):ease(-t,.095,.33));
+  const idle=t==null?1:g.parkAfter?ease(t,.18,elder?.53:.43):ease(-t,.22,elder?.55:.66);
+  const target=safe*(.18+.82*idle)*(1-.55*ease(g.parkRun,.14,1.0));
+  if(last<0||d<0||d>.32)amount=target;
+  else amount+=Math.max(-d*6.4,Math.min(d*(elder?2.8:4.1),target-amount));
+  last=time;amount=Math.min(amount,safe);
+  if(serving)return g;
+  const beat=elder?Math.sin(time*2.55+.55):Math.sin(time*4.36-.42);
+  const f=amount<.001?g:parkPose(g,elder,amount,beat);
+  return elder&&t!=null?parkBlock(f,ease):f
+ }
+}
+
 // Relative expressions in Xiaoman's own bind space. The four primary weights
 // sum to at most one. The independent lid closes over the current expression.
 function xiaomanFace(T,geo,mat,team,quality,mixed){
@@ -16722,7 +17004,7 @@ const courtBedGLSL=`
   float width=.0985*pixelHeight*projectionMatrix[1][1]*length(modelViewMatrix[0].xyz)/max(.01,depth);
   return pixelHeight>0.?1.-smoothstep(8.,29.,width):0.;
  }
- vec2 bedScale(float farView){return vec2(1.)+farView*vec2(.195,.16);}
+ vec2 bedScale(float farView){return vec2(1.)+farView*vec2(.195,.16)+smoothstep(.76,.99,farView)*vec2(.10,.08);}
 `;
 function courtStrings(mat,pixelHeight){
  mat.onBeforeCompile=s=>{
@@ -16755,7 +17037,7 @@ function probeRacket(T,handle,bat,lod,style=racketDefault,playing=false,lights={
    if(pin<.5){
     // Fade the throat extension to zero at the fixed end of the shaft.
     float distant=distantBed(delta);
-    p.xy*=bedScale(distant*smoothstep(-.169,-.128,p.y));
+    p.xy*=bedScale(distant*clamp((p.y+.169)/.041,0.,1.));
     p+=delta+2.*cross(turnQ.xyz,cross(turnQ.xyz,p)+turnQ.w*p);
     n+=2.*cross(turnQ.xyz,cross(turnQ.xyz,n)+turnQ.w*n);
    }else if(pin>1.5&&angle>.0001){
@@ -16945,6 +17227,7 @@ function attachProbe(T,renderer,actors,bytes,registry,notify,desktop,images,sele
   }
   return list
  }
+ const park=parkCourtPose(key);
  const players=actors.map((rig,i)=>{
   const bones=rigs[i],lod=levels[i];
   const group=new T.Group(),body=atlas('body'+lod,lod?1024:2048),head=atlas('head'+lod,lod?512:1024);
@@ -17231,7 +17514,8 @@ function attachProbe(T,renderer,actors,bytes,registry,notify,desktop,images,sele
     if(!selected(i))continue;
     group.xm?.update(dt);
     rig.model.updateMatrixWorld(true);
-    bones.update(rig.stance,{dt,world:rig.model.matrixWorld});
+    const shown=park?park(rig.stance):rig.stance;
+    bones.update(shown,{dt,world:rig.model.matrixWorld});
     for(const {rows,palette,mat} of draws){
      for(let j=0;j<palette.length;j++){
       const from=palette[j]*12;
@@ -17242,6 +17526,14 @@ function attachProbe(T,renderer,actors,bytes,registry,notify,desktop,images,sele
     for(const obj of rig.model.children)if(obj.visible&&obj!==handle&&obj!==rig.bat&&obj!==group){obj.visible=false;hidden.push(obj)}
     if(quality.racket)racket.wear(quality.racket(i));
     racket.update();
+    if(shown.racket!==rig.stance.racket){
+     // Keep shaft flex and the string plane in handle space. Only move
+     // the renderer-owned V5 meshes, never the gameplay impact frames.
+     const turn=shown.racket.clone().multiply(rig.stance.racket.clone().invert()).normalize();
+     racket.mesh.position.copy(shown.handle);racket.mesh.quaternion.copy(shown.racket);
+     racket.strings.position.sub(rig.stance.handle).applyQuaternion(turn).add(shown.handle);
+     racket.strings.quaternion.premultiply(turn)
+    }
     for(const parent of [handle,rig.bat])for(const obj of parent.children)if(obj.visible){obj.visible=false;hidden.push(obj)}
     group.visible=true
    }
