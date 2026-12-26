@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><title>羽毛球超级10联赛 · C 双打 V5</title><meta name="description" content="横屏打羽毛球，左手跑位，右手瞄准。来试试你能和电脑对打几拍。"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#10172b"><link rel="icon" href="data:,">
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><title>羽境 · 双打</title><meta name="description" content="横屏打羽毛球，左手跑位，右手瞄准。来试试你能和电脑对打几拍。"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#10172b"><link rel="icon" href="data:,">
 <style>*{margin:0;box-sizing:border-box;touch-action:none;user-select:none}body{overflow:hidden;background:#15254a;color:white}canvas{display:block}:is(#players,#opponents){display:grid;grid-template-columns:repeat(2,1fr)}:is(#players,#opponents) button.active{color:var(--lime);font-weight:bold} 
 </style><body>
 <style>
@@ -1315,6 +1315,105 @@ h2.back{left:48px}
  #stage.mobile:has(#duoPause:not([hidden])) #trialTag{display:none}
 }
 </style>
+<style>/* Flat match chrome. Keep the actual court, HUD anchors and hit regions. */
+#stage{
+ --flat:#101e32;--surface2:#23354a;--mint:#74eed1;--sun:#ff905e;--signal:#deff61;
+}
+#stage.mobile :is(#board,#duoBoard,#duoStatus,#tools button,#pairSwitch,#duoModes,#duoModes button,
+ #grade,#readout,#location,#charge,#stick,#knob,#nightTools button,#pairLens,#pairSize,#trialTag,
+ #phonePads .hitPad,#duoPause button,#duoPause>div,#flow .foes button,#flow .side button,.duoTag){
+ box-shadow:none!important;text-shadow:none!important;backdrop-filter:none!important
+}
+#stage.mobile :is(#board,#duoBoard,#duoStatus,#tools button,#duoModes,#grade,#readout,#location,#charge,.duoTag){
+ background:var(--flat)!important;border:none!important;border-radius:9px!important
+}
+#stage.mobile #tools button:active,#stage.mobile #duoModes [aria-pressed=true]{background:var(--mint)!important;color:var(--flat)!important}
+#stage.mobile :is(#board,#duoBoard){border-radius:12px!important}
+#stage.mobile #pairInfo,#stage.mobile #matchInfo{color:#c5d7e8!important}
+#stage.mobile #duoStatus{border-left:4px solid var(--call)!important;border-radius:4px 9px 9px 4px!important}
+#stage.mobile #duoModes button{border:0!important;border-radius:6px!important}
+#stage.mobile #duoModes #pairSize{background:transparent!important}
+#stage.mobile #stick{background:#0e2139aa!important;outline:none!important;border:0!important}
+#stage.mobile #stick:before{display:none!important}
+#stage.mobile #knob{background:#f5fbff!important;border:0!important}
+#stage.mobile #stick.held #knob{background:var(--mint)!important}
+#stage.mobile #phonePads .hitPad{
+ --pad:var(--sun);background:var(--pad)!important;color:#0a1c2c!important;
+ border:none!important;outline:none!important;filter:none!important;font-weight:800!important;
+ transition:background-color 90ms!important;
+}
+#stage.mobile #phonePads #control{--pad:var(--mint)}
+#stage.mobile #phonePads .hitPad :is(svg,small){color:inherit!important}
+#stage.mobile #phonePads .hitPad:after{background:none!important}
+#stage.mobile #phonePads .hitPad.pressed{background:#10243a!important;color:var(--pad)!important;outline:2px solid var(--pad)!important}
+#stage.mobile #phonePads .hitPad.release-now{background:var(--signal)!important;color:var(--flat)!important}
+#stage.mobile #phonePads .hitPad.reserved:not(.pressed){background:var(--flat)!important;color:var(--pad)!important}
+#stage.mobile #phonePads .hitPad.reserved span:before{color:inherit!important}
+#stage #duoPause>div{background:var(--flat)!important;border:0!important;border-radius:16px!important}
+#stage #duoPause button{border:0;border-radius:8px!important}
+#stage #duoPause #pairBack{background:var(--mint);color:var(--flat)}
+#stage #duoPause #pairReset{color:#ffac87;background:#302c38}
+#stage #duoPause #pairExit{background:var(--surface2)}
+#stage #duoPause .pair-hints{accent-color:var(--mint)}
+#stage #flow :is(.btn,.go,.seg,.seg button){border:none!important;border-radius:9px!important;box-shadow:none!important}
+#stage #flow .go{background:var(--signal);color:#0d2032}
+#stage #flow .go:active{background:var(--mint)}
+#stage #flow[data-screen=settings] .shade{background:#0d1d30!important}
+#flow[data-screen=settings] .side .on{background:#22374a;color:var(--mint);border-radius:9px}
+#flow[data-screen=settings] .lines{left:240px;top:68px}
+#flow[data-screen=settings] .lines h2{font-size:25px;margin:0 0 20px;font-weight:800}
+#stage #tierDialog{
+ position:absolute;inset:0;display:grid;place-items:center;z-index:120;visibility:visible!important;
+ padding:max(var(--t),10px) max(var(--r),18px) max(var(--b),10px) max(var(--l),18px);
+ background:#041223b8;color:white;font-family:"UI Sans","PingFang SC",sans-serif
+}
+#tierDialog section{box-sizing:border-box;background:var(--flat);width:min(580px,100%);padding:18px 22px;border-radius:16px}
+#tierDialog header{display:flex;align-items:center;justify-content:space-between;font-size:20px;font-weight:800;margin-bottom:12px}
+#tierDialog header button{background:var(--surface2);width:40px;height:40px;font:24px/1 sans-serif;border-radius:50%;color:white}
+#stage .tierChoices{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+#stage .tierChoices button{
+ background:var(--surface2);color:#f2f7fc;border:0;border-radius:10px;display:flex;align-items:center;justify-content:center;
+ flex-direction:column;min-height:80px;gap:10px;font-size:17px;font-weight:700;padding:0
+}
+#stage .tierChoices button:first-child{grid-column:1/-1;flex-direction:row;justify-content:space-between;min-height:56px;padding:0 16px}
+#stage .tierChoices small{font-size:13px;font-weight:500}
+#stage .tierChoices button[aria-pressed=true]{background:var(--signal);color:#0b2031}
+#stage .tierBars{display:flex;align-items:end;gap:3px;color:var(--mint)}
+#stage .tierBars i{display:block;width:4px;background:currentColor;border-radius:1px}
+#stage [data-tier="3"] .tierBars{color:var(--sun)}
+#stage .tierChoices [aria-pressed=true] .tierBars{color:inherit}
+#stage .tierNote{font-size:14px;color:#c3d3e5;margin:18px 0 0;line-height:1.45}
+#stage .tierEntry{
+ display:inline-flex;align-items:center;justify-content:center;gap:9px;height:40px;padding:0 12px;
+ border:0;border-radius:8px;background:#1b3249;color:#f6fbff;font-size:15px;font-weight:700;white-space:nowrap
+}
+#stage .tierEntry:active,#stage .tierChoices button:active{background:#355067;color:white}
+#stage .tierEntry svg{color:var(--mint)}
+#stage .quickTier{width:100%}
+#stage .quickTier svg{margin-left:auto}
+#stage .pairTier{position:absolute;left:157px;top:15px}
+#stage .mapTier{position:absolute;right:0;top:103px;padding:0 6px;background:var(--flat);gap:3px}
+#stage .mapTier .tierBars,#stage .readyTier .tierBars{display:none}
+#stage .readyTier{font-size:14px;height:34px;padding:0 8px;gap:1px;margin-right:4px}
+#stage .pauseTier{position:absolute;right:0;top:42px}
+#stage #duoPause .duoTier{position:absolute;top:12px;right:136px;flex:none}
+@media(max-height:350px){
+ #tierDialog section{padding:12px 16px}
+ #stage .tierChoices{gap:7px}
+ #stage .tierChoices button{min-height:66px}
+ #stage .tierNote{margin-top:10px;font-size:13px}
+ #stage #duoPause .duoTier{right:125px;font-size:13px;padding:0 7px;gap:5px}
+}
+#stage #flow .foes .on,#stage #flow .mates .tile.on b{background:var(--mint);color:var(--flat)}
+#stage #flow .foes .on span{color:#184849}
+#stage #flow .mates .tile{background:var(--surface2);border-radius:9px}
+#stage #flow .mates .tile img{top:-4px}
+#stage #flow .mates .tile b{background:var(--surface2);padding:2px 0}
+#stage #flow .mates .tile.on:after{box-shadow:inset 0 0 0 2px var(--mint)}
+#stage #flow[data-screen=pause] .title .num{font-size:46px;letter-spacing:-1px}
+#stage #flow .pauseTier{height:46px;top:36px;padding:0 7px;gap:4px}
+#stage #flow .pauseTier .tierBars{display:none}
+</style>
 <main id="stage">
 <div id="shade"></div><canvas id="fx"></canvas>
 <div class="hud" id="board">
@@ -1418,7 +1517,7 @@ h2.back{left:48px}
 <div id="pairKeys">空格发球　 WASD 跑位　 J 控球　 K 进攻</div>
 <section id="duoPause" role="dialog" aria-modal="true" aria-labelledby="pairHead" hidden>
  <div>
-  <header><span>超级10联赛　/　双打 V5</span><b id="pairHead">比赛暂停</b></header>
+  <header><span id="pairRound">双打 · 15 分一局</span><b id="pairHead">比赛暂停</b></header>
   <button id="pairLens" type="button">镜头 · 跟拍</button>
   <p id="pairTeams"></p>
   <label class="pair-hints"><input id="pairHints" type="checkbox" checked> 显示接球提示和球员名字</label>
@@ -4007,7 +4106,7 @@ const storyTrial=(()=>{
     try{kit=JSON.parse(live.getItem(k))}catch{}
     return JSON.stringify({player:kit?.player??1,racket:kit?.racket??0,picked:true})
    }
-   // The trial inherits controls, never mode, difficulty, roster or progress.
+   // The trial inherits controls and the global tier, never matches or progress.
    if(k===base+'super10.settings.v1'){
     let prefs;
     try{prefs=JSON.parse(live.getItem(k))}catch{}
@@ -4020,7 +4119,7 @@ const storyTrial=(()=>{
    if(k==='yujing.unified146.pair.camera.fixed'){
     try{return live.getItem(k)==='yes'?'yes':'no'}catch{return null}
    }
-   if(['super10.pounds','super10.sound','super10.music','super10.ambience'].some(name=>k===base+name)){
+   if(['super10.difficulty','super10.pounds','super10.sound','super10.music','super10.ambience'].some(name=>k===base+name)){
     try{return live.getItem(k)}catch{}
    }
    return null
@@ -4028,6 +4127,75 @@ const storyTrial=(()=>{
   setItem:(k,v)=>sessionStorage.setItem(prefix+k,v)
  };
  return {active:true,store,route,target}
+})();
+
+// A nullable override. Never write tier 3 to the legacy three-value match,
+// practice or checkpoint fields. Only the local computer opponent consumes it.
+const tierUI=(()=>{
+ const key='yujing.unified146.v1.super10.difficulty',labels=['轻松','标准','挑战','变态'];
+ const read=()=>{
+  try{
+   const raw=storyTrial.store.getItem(key);
+   return /^[0-3]$/.test(raw)?Number(raw):null
+  }catch{return null}
+ };
+ let tier=read(),dialog=null,opener=null;
+ Object.defineProperty(window,'yjDifficultyTier',{value:()=>tier,writable:false});
+ function bars(n){
+  return '<i class="tierBars" aria-hidden="true">'+[0,1,2,3].map(i=>'<i style="height:'+(5+i*4)+'px;opacity:'+(i<=n?1:.25)+'"></i>').join('')+'</i>'
+ }
+ const name=n=>labels[tier??n];
+ function trigger(level=1,where=''){
+  return `<button type="button" class="tierEntry ${where}" data-tiers="${level}" aria-haspopup="dialog">${bars(tier??level)}<span>难度　${name(level)}</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>`
+ }
+ function options(){
+  return `<div class="tierChoices"><button data-tier="auto" aria-pressed="${tier===null}"><span>跟随模式</span><small>故事逐站提升，快速对战沿用原设置</small></button>
+   ${labels.map((s,i)=>`<button data-tier="${i}" aria-pressed="${tier===i}">${bars(i)}<span>${s}</span></button>`).join('')}</div>
+   <p class="tierNote">${storyTrial.active?'仅本次试玩有效，退出后清除。':'适用于人机单打、双打和故事模式。'}开新局或读档时生效，暂停后继续沿用本局难度。</p>`
+ }
+ function close(){
+  if(!dialog)return;
+  dialog.remove();dialog=null;opener?.focus({preventScroll:true});opener=null
+ }
+ function open(b){
+  opener=b;dialog=document.createElement('div');dialog.id='tierDialog';
+  dialog.innerHTML=`<section role="dialog" aria-label="对手难度" aria-modal="true"><header>对手难度<button data-tier-close aria-label="关闭">×</button></header>${options()}</section>`;
+  stage.append(dialog);dialog.querySelector('[aria-pressed=true]').focus({preventScroll:true})
+ }
+ function install(){
+  stage.addEventListener('click',e=>{
+   const b=e.target.closest('button');
+   if(dialog&&e.target===dialog){close();return}
+   if(!b)return;
+   if(b.hasAttribute('data-tiers')){e.stopPropagation();open(b);return}
+   if(b.hasAttribute('data-tier-close')){close();return}
+   if(!b.hasAttribute('data-tier'))return;
+   e.stopPropagation();
+   const raw=b.dataset.tier;
+   if(!/^(auto|[0-3])$/.test(raw))return;
+   try{storyTrial.store.setItem(key,raw)}catch{
+    b.closest('.tierChoices').nextElementSibling.textContent='存储不可用，未更改难度。';return
+   }
+   tier=read();
+   for(const item of stage.querySelectorAll('[data-tier]'))item.setAttribute('aria-pressed',String(item.dataset.tier===raw));
+   for(const entry of stage.querySelectorAll('[data-tiers]')){
+    const level=Number(entry.dataset.tiers);
+    entry.querySelector('span').textContent='难度　'+name(level);
+    entry.querySelector('.tierBars').outerHTML=bars(tier??level)
+   }
+   close()
+  },true);
+  window.addEventListener('keydown',e=>{
+   if(!dialog)return;
+   e.stopImmediatePropagation();
+   if(e.key==='Escape'){e.preventDefault();close()}
+   if(e.key==='Tab'){
+    const list=[...dialog.querySelectorAll('button')],i=list.indexOf(document.activeElement);
+    e.preventDefault();list[(i+(e.shiftKey?-1:1)+list.length)%list.length].focus()
+   }
+  },true)
+ }
+ return {trigger,options,install}
 })();
 
 const preferences={
@@ -8793,21 +8961,42 @@ const directionCodes={KeyW:'up',KeyS:'down',KeyA:'left',KeyD:'right',ArrowUp:'up
 // Court speeds in m/s, shared by both players. Match averages are near 1.2 and
 // anything over 3 counts as hard running, so recovery stays under that line and
 // only a chase goes beyond it.
-// The route supplies the confirmed match. No saved preference, tutorial,
-// one-off exhibition or direct court link activates this coach.
+// Local CPU matches share a pace profile. The route owns the fixture.
 const storyAI=(()=>{
- let station=0,grade=0,pressure=0;
- function set(stop,level){
+ let station=0,grade=0,pressure=0,tier=null,coached=false;
+ // Sample once per local match. The legacy tables and saved fixtures stay
+ // three-wide. Tier 3 uses the challenge physics plus stronger CPU decisions.
+ function offline(){
+  if(!air.real||typeof teamOnline!=='undefined'&&teamOnline||
+     typeof lanIntegrated!=='undefined'&&lanIntegrated||
+     typeof battle!=='undefined'&&battle.active||typeof teamNet!=='undefined'&&teamNet.playing||
+     typeof duo!=='undefined'&&duo.watch)return false;
+  return true
+ }
+ function localTier(){
+  const value=typeof window.yjDifficultyTier==='function'?window.yjDifficultyTier():null;
+  return Number.isInteger(value)&&value>=0&&value<=3?value:null
+ }
+ function set(stop,level,local=false){
+  local=local&&offline();
+  tier=local?localTier():null;
+  const selected=Math.min(2,Math.max(0,tier??(Number.isInteger(level)?level:0)));
   station=Number.isInteger(stop)&&stop>=1&&stop<=10?stop:0;
-  grade=station&&Number.isInteger(level)?Math.max(0,Math.min(2,level)):0;
-  pressure=station?Math.min(1,.12+.067*(station-1)+.14*grade):0
+  grade=station?selected:0;
+  pressure=station?Math.min(1,.12+.067*(station-1)+.14*grade):0;
+  const singles=typeof duo==='undefined';
+  coached=!!station||local&&(singles?selected>=1:tier>=2);
+  if(tier!==null||local&&!station&&singles)pressure=[.05,.31,.67,1][tier??selected]??0;
+  return selected
  }
  function receive(f,k,assist,standard){
-  if(!station||!assist||f.serving||f.netFault||training||!(k==='j'||k==='s'))return standard;
+  if(!assist||f.serving||f.netFault||training||!(k==='j'||k==='s'))return standard;
+  if(tier===3)return f.close?standard:1.065;
+  if(tier===0||!station)return standard;
   return max(standard,.935+.065*pressure)
  }
- function window(f,standard){
-  return station&&!training&&!f.serving?min(standard,.322-.057*pressure):standard
+ function returnBudget(f,standard){
+  return station&&tier!==0&&!training&&!f.serving?min(standard,.322-.057*pressure):standard
  }
  function chase(f,body){
   // Improve the split step and recovery between shots; retain the original
@@ -8817,7 +9006,19 @@ const storyAI=(()=>{
    (1-(.17-.1*pressure)*strain)*(1-.1*weariness(1)))
  }
  function start(f,t){
-  if(!station||f.serving||f.netFault||f.out||style(f.k)!=='j'||t<=f.netTime+.045)return t;
+  if(!coached||training||f.serving||f.netFault||f.out||t<=f.netTime+.045)return t;
+  // Search the actual descent. The caller still checks footwork, reach
+  // and fatigue at each candidate time, just as for a late recovery.
+  const kind=style(f.k);
+  if(kind!=='j'){
+   if(kind==='s'||strain>.72||pressure<.2)return t;
+   const ahead=kind==='k'?.18:.16;
+   for(let u=max(t-ahead*(.6+pressure),f.netTime+.055);u<t;u+=.013){
+    const p=path(f,u);
+    if(p.z<-.4&&p.y>(kind==='k'?1.94:.83)&&p.y<(kind==='k'?2.60:1.88)&&path(f,u+.01).y<p.y)return u
+   }
+   return t
+  }
   // Take a passing drive early only when this player has already moved up.
   if(rival.z< -3.85||strain>.76&&pressure<.68||strain>.52&&pressure<.64)return t;
   const early=max(t-.042-.085*pressure,f.netTime+.045);
@@ -8837,6 +9038,27 @@ const storyAI=(()=>{
  }
  function reply(f,pick,late){
   const a=f.point,h=a.y,front=a.z>-2.18;
+  // A compact punch is still available when a full overhead swing
+  // would be late. Avoid low pickups and late saves.
+  if(pressure>=.25&&pressure<.64&&!f.serving&&!f.lateSave&&h>=1.29&&h<1.94&&
+     strain<.78&&weariness(1)<.65&&style(pick.k)!=='s'){
+   const lane=Math.random(),side=me.x>.18?-1:me.x<-.18?1:a.x<0?1:-1;
+   const x=lane<.14?clamp(me.x,-2,2):lane<.32?clamp(a.x,-2.16,2.16):side*2.09;
+   if(front&&h>1.7&&!late&&lane<.51)return {k:'p',x,z:between(2.54,3.26)};
+   if(lane<.53+.22*pressure){
+    const deep=me.z<2.85||front&&h<1.54;
+    return {k:deep?'t':'j',x,z:deep?between(5.31,5.87):between(3.84,4.72)}
+   }
+  }
+  // Exploit a short lift before the defender can recover. A tired or
+  // stretched opponent still needs the ordinary defensive choices.
+  if(tier===3&&!late&&!f.serving&&h>1.7&&strain<.82&&weariness(1)<.62){
+   const chance=Math.random();
+   const gap=abs(me.vx)>.95?-Math.sign(me.vx):me.x>0?-1:1;
+   if(front&&chance<.83)return {k:'p',x:gap*2.17,z:2.79};
+   if(h>2.06&&chance<.78)return {k:'s',x:gap*2.25,z:max(3.35,-a.z*.89)};
+   if(h<=1.94&&chance<.78)return {k:'j',x:gap*2.24,z:4.14}
+  }
   // A balanced defender can turn the pace of a deep smash into an
   // angled block. If pulled wide or late, just get the shuttle back.
   if(pressure>.64&&!late&&h>.77&&h<1.44&&me.z>3.65&&!f.serving&&
@@ -8878,12 +9100,22 @@ const storyAI=(()=>{
    if(me.z>3.24&&roll<.82)return {k:front?'n':'l',x:line,z:1.08};
    if(me.z<2.88&&roll<.72)return {k:h>1.26&&h<1.86?'t':'k',x:line,z:5.77}
   }
+  // Follow a deep clear with a short change of direction or pin a
+  // rushing player at the back. Only the previous flight and visible
+  // court position are known. Keep a straight option against overplay.
+  if(ready&&!f.serving&&h>=1.27&&pressure>=.25){
+   const prior=recentFeeds[0]?.b;
+   const corner=prior&&abs(prior.x)>1.32&&roll<.55?-Math.sign(prior.x):open;
+   const x=corner*(1.9+.27*pressure);
+   if(me.z<2.65&&roll<.26+.22*pressure)return {k:h<1.95?'t':'k',x,z:between(5.78,6.23)};
+   if(me.z>4.26&&prior?.z>4.5&&roll<.21+.16*pressure)return {k:front?'n':'l',x,z:between(.96,1.48)}
+  }
   if(h>=2.02&&pressure>.64&&me.z>3.48&&roll<.29)
    return {k:'l',x:open*2.24,z:.94};
   if(tired>.68&&h>=2.03&&pressure>.36&&roll<.61)
    return {k:'l',x:line,z:1.22};
   if(h>=2.03&&ready){
-   if(roll<.42+.37*pressure||h>2.22&&a.z>-3.3&&roll<.85)
+   if(roll<.55+.26*pressure||h>2.22&&a.z>-3.3&&roll<.85)
     return {k:'s',x:roll<.085?body:line,z:max(3.46,-a.z*.81)+between(0,.41)};
    if(me.z>3.88&&roll<.91)return {k:'l',x:line,z:between(.96,1.75)};
   }
@@ -8906,7 +9138,7 @@ const storyAI=(()=>{
   g.charge=mix(g.charge,(high?.56:.38)+.31*pressure,.48+.26*pressure)
  }
  function reaction(r,serve){
-  if(!station||r.home||duo.watch||serve)return serve?.07:.085;
+  if(!coached||r.home||duo.watch||serve)return serve?.07:.085;
   return .082-.043*pressure
  }
  function pairRun(team){
@@ -8930,6 +9162,13 @@ const storyAI=(()=>{
  }
  function pairReply(r,f,choice){
   const p=f.point;
+  // Keep a margin on deep clears and tired crosscourt shots. Apply it
+  // to the intent before normal carry, fatigue and dispersion are solved.
+  if(tier===3){
+   const aim=choice.target;
+   aim.x=clamp(aim.x,-2.38,2.38);
+   aim.z=min(aim.z,5.93)
+  }
   if(p.y<1.08||energy[r.seat]<.26||f.serving&&f.k==='k')return choice;
   const roll=Math.random(),front=abs(p.z)<2.4;
   const [a,b]=duoTeam(0);
@@ -8949,13 +9188,14 @@ const storyAI=(()=>{
    choice.target.x=roll<.13?hip:seam;
   return choice
  }
- return {set,get stop(){return station},get level(){return grade},
+ return {set,get coached(){return coached&&!training},get locked(){return tier!==null},
+  get stop(){return station},get level(){return grade},
   // AI decisions use the live score-adjusted difficulty. Match time and
   // support runs keep at least C standard, even four points behind.
-  get tempo(){return station&&!training?Math.max(1,grade,difficulty):difficulty},
+  get tempo(){return tier!==null&&!training?Math.min(tier,2):station&&!training?Math.max(1,grade,difficulty):difficulty},
   get penalty(){return .62-.49*pressure},
-  get split(){return station?1.11+.34*pressure**2:1},
-  receive,window,chase,start,cover,reply,load,reaction,pairRun,pairCover,pairReply}
+  get split(){return coached&&!training?1.11+.34*pressure**2:1},
+  receive,window:returnBudget,chase,start,cover,reply,load,reaction,pairRun,pairCover,pairReply}
 })();
 
 const pace={
@@ -18233,7 +18473,7 @@ function weatherCord(c,w,h){
   box.classList.add('on')
  }
 })();
-if(cNight)document.title='羽境 · 公园夜场 ｜ 双打 V5';
+if(cNight)document.title='羽境 · 公园夜场双打';
 if(cNight)stage.classList.add('night-test');
 
 // Practice can enter the court without an intro. Keep the first rally still
@@ -18414,8 +18654,10 @@ const storyPair=(()=>{
  const {match,stats}=record,venue=leagueStops[stop-1];
  let played={};
  function begin(){
-  storyAI.set(stop,match.level);
+  difficulty=storyAI.set(stop,match.level,true);
   document.title='羽境 · 第 '+stop+' 站 · '+venue.place+'双打';
+  $('pairRound').textContent='第 '+stop+' 站 · 双打 · '+venue.points+' 分一局';
+
   $('pairExit').textContent=storyTrial.active?'返回试玩地图':'保存并回地图';
   $('pairLeave').textContent='查看结算';
   $('duoModes').style.display='none';
@@ -18460,7 +18702,7 @@ const storyPair=(()=>{
   if(persist()&&over)setTimeout(leave,1350)
  }
  function reset(){
-  storyAI.set(stop,match.level);played={};
+  difficulty=storyAI.set(stop,match.level,true);played={};
   Object.assign(stats,{played:{},winners:{},won:{},lost:{},fast:0,lit:[]});
   persist()
  }
@@ -18686,7 +18928,7 @@ function duoCandidates(f){
   r.topSpeed=(r===me&&!duo.watch?pace.sprint:pace.rival[storyAI.tempo])*body.speed*(1-.12*fatigue);
   r.push=pace.push*body.burst*(1-.24*fatigue)
  }
- if(storyAI.stop&&!f.incoming&&!duo.watch)storyAI.pairRun(team);
+ if(storyAI.coached&&!f.incoming&&!duo.watch)storyAI.pairRun(team);
  // The front player cannot repeat a complete volley in 50 ms. If that
  // window is missed, the rear partner can still meet the same flight.
  const reaction=f.k==='j'?.30:.29;
@@ -18727,7 +18969,7 @@ function duoPlan(f){
    }
   }
  }
- if(storyAI.stop&&!duo.watch)storyAI.pairCover(f);
+ if(storyAI.coached&&!duo.watch)storyAI.pairCover(f);
  duoReadThreat(f);duoSupportPlan(f);f.recovery=v(me.goal.x,0,me.goal.z)
 }
 function duoAssign(f,c){
@@ -19105,7 +19347,7 @@ function duoReply(r,f){
 const regularDuoReply=duoReply;
 duoReply=(r,f)=>{
  const reply=regularDuoReply(r,f);
- return storyAI.stop&&!r.home&&!duo.watch?storyAI.pairReply(r,f,reply):reply
+ return storyAI.coached&&!r.home&&!duo.watch?storyAI.pairReply(r,f,reply):reply
 };
 function duoHit(r,f){
  const p=f.point,dx=p.x-r.x,dz=(r.z-p.z)*(r.home?1:-1);
@@ -19119,7 +19361,7 @@ function duoHit(r,f){
  g.variant=variant;
  g.charge=r.intent.plant&&q>.65?(variant==='jump'?between(.56,.81):between(.28,.54)):style(k)==='s'?between(.36,.84):between(.16,.56);
  if(variant==='s'&&snapHeight(p)&&gap<=1.22)g.snap=true;
- if(storyAI.stop&&!r.home&&!duo.watch)storyAI.load(f,g,k,q<.65);
+ if(storyAI.coached&&!r.home&&!duo.watch)storyAI.load(f,g,k,q<.65);
  g.scoop=p.y<1.28;g.slip=nets(k,q<.65);g.sit=!g.slip&&sitsUp(k);
  duo.hitting=r;
  let next;
@@ -19296,7 +19538,7 @@ restoreSettings=()=>{
   steady=steady===2?1:2;labelLens();
   try{preferences.setItem('camera.fixed',steady===2?'yes':'no')}catch{}
  };
- duoBodies();duoInstall();duo.stats=[0,0,0,0];if(storyPair)storyPair.begin();else storyAI.set(0,0);
+ duoBodies();duoInstall();duo.stats=[0,0,0,0];if(storyPair)storyPair.begin();else difficulty=storyAI.set(0,1,true);
  scores=duo.game.score;visitStop(storyPair?.venue.id||(cNight?'night':'park'))
 };
 previewSkills=()=>{};
@@ -19384,6 +19626,8 @@ function duoInstall(){
   tips[1].textContent='右手随时按住控球或进攻，拖动选点。出现交接键时可点「我来」或「让球」。';
   tips[2].textContent='切换实战和演示会重发当前球，保留比分。';
  }
+ if(typeof document!=='undefined'&&$('pairLens').insertAdjacentHTML)
+  $('pairLens').insertAdjacentHTML('beforebegin',tierUI.trigger(storyPair?.match.level??1,'duoTier'));
  $('pairPlay').onclick=()=>duoMode(false);
  $('pairWatch').onclick=()=>duoMode(true);
  for(const id of ['pairSize','pairLens'])$(id)?.addEventListener('click',()=>duoMenuSound('tap'));
@@ -19411,7 +19655,7 @@ function duoInstall(){
  $('control').setAttribute('title','控球 J · 按住可瞄准');$('attack').setAttribute('title','进攻 K · 按住可瞄准');
  function duoMode(watch){
   if(storyPair||watch===duo.watch||paused)return;
-  duo.watch=watch;armAudio();duoMenuSound('confirm');
+  duo.watch=watch;difficulty=storyAI.set(0,1,!watch);armAudio();duoMenuSound('confirm');
   if(state==='end'){duoReset();return}
   if(state==='live'||state==='serve'){
    energy.splice(0,4,...duo.startEnergy);
@@ -20191,6 +20435,7 @@ function frame(now){
 }
 
 addEventListener('resize',resizeGame);
+tierUI.install();
 restoreSettings();parkArt.reset();parkArt.start();ready();previewSkills();courtStartup.running();requestAnimationFrame(frame);
 
 </script></body><!--
