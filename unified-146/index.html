@@ -5038,6 +5038,51 @@ function returnLead(f){
  return (f.front||midFeed(f))?.018:-.035
 }
 
+// A direction can begin and end between two samples. Remember only an
+// unobserved press on this shuttle. A newer direction replaces it.
+let moveEdge=null;
+function moveTime(event){
+ const t=event.timeStamp;
+ if(!Number.isFinite(t)||t===0)return performance.now();
+ // Older WebKit can supply Unix milliseconds instead of a relative time.
+ return t>1e12?t-(performance.timeOrigin??(Date.now()-performance.now())):t
+}
+function startMoveEdge(id,event){
+ moveEdge=state==='live'&&!paused&&!isHidden()&&!graphicsLost?
+  {id,shot,at:moveTime(event)}:null
+}
+function finishMoveEdge(id,event,x,z){
+ const m=moveEdge;
+ if(!m||m.id!==id||m.seconds!==undefined)return;
+ // A blocked main thread can dispatch both events in the same instant.
+ // Use their original timestamps, and preserve one step on coarse clocks.
+ const end=moveTime(event),duration=end-m.at;
+ // Allow timestamp rounding at the previous sample, never replay old input.
+ if(duration<0||duration>252||m.at<prev-2||end>performance.now()+2){
+  moveEdge=null;return
+ }
+ m.seconds=clamp(duration/1000,.0001,.066);
+ m.x=x;m.z=z
+}
+function sampleMoveEdge(now,continuous){
+ const m=moveEdge;
+ moveEdge=null;
+ if(!m||!continuous||!m.seconds||(!m.x&&!m.z)||m.shot!==shot||
+    state!=='live'||heldMoves.size||stick.id!==null||now-prev<34||now-prev>252)return null;
+ // Use only existing simulation steps. Neither extend the frame nor
+ // transfer an unspent press to a new shuttle, a pause or another frame.
+ m.seconds*=feedClock(shot)*(typeof duo==='undefined'?1:duo.speed);
+ return m
+}
+function tickMoveEdge(m,inc){
+ // Present the same axis to singles, the doubles receiver and off-ball
+ // steering without changing live pointer capture or queuing DOM events.
+ stick.id=-1;stick.x=m.x;stick.z=m.z;
+ try{tick(inc)}finally{
+  stick.id=null;stick.x=stick.z=0
+ }
+}
+
 const stick={id:null,x:0,z:0,boosted:false};
 const strokeTouch={id:null,mode:0,from:null,direct:false,choice:null};
 let phoneAim=null;
@@ -8983,12 +9028,18 @@ function movementKey(e,pressed){
  let dir=directionCodes[e.code];if(!dir)return false;
  if(!e.repeat&&(pressed||heldMoves.has(e.code)))redirectMovement()
  e.preventDefault();
+ if(!e.repeat&&stick.id===null){
+  if(pressed&&!heldMoves.has(e.code))startMoveEdge(e.code,e);
+  else if(!pressed&&heldMoves.has(e.code))finishMoveEdge(e.code,e,
+   Number(dir==='right')-Number(dir==='left'),Number(dir==='down')-Number(dir==='up'))
+ }
  if(pressed){heldMoves.add(e.code);route=false}else heldMoves.delete(e.code);
  arrows[dir]=[...heldMoves].some(key=>directionCodes[key]===dir);
  syncKeyboardStick();
  return true
 }
 function resetMotion(){
+ moveEdge=null;
  heldMoves.clear();arrows={};syncKeyboardStick();me.vx=me.vz=0;me.dx=0;me.dz=1;
 }
 function resetTechnique(){
@@ -9920,7 +9971,16 @@ function dragPress(x,y){
 }
 function heldCharge(){
  if(holding.from===null)return 0;
- const g=grip,now=holdClock(),dt=min(.1,max(0,now-g.at));g.at=now;
+ const g=grip,now=holdClock(),span=max(0,now-g.at);g.at=now;
+ // A slow sample may straddle the settling delay. Credit only the part
+ // after the last normal 60 Hz sample before that boundary.
+ let dt=min(.1,span);
+ if(span>.034&&g.level===null&&span<.334){
+  const settledAt=g.rested+Math.floor(effort.settle*60)/60;
+  const credit=min(span,max(0,now-settledAt));
+  // Follow the rally clock's 250–334 ms transition back to the stall cap.
+  dt=mix(credit,dt,unit((span-.25)/.084))
+ }
  const resting=now-g.rested>(g.level===null?effort.settle:.07);
  if(g.level!==null){
   const gap=g.level-g.charge;
@@ -15332,14 +15392,21 @@ function bindPhone(){
   e.preventDefault();
   if(stick.id!==null)resetStick();
   try{pad.setPointerCapture(e.pointerId)}catch{}
+  startMoveEdge(e.pointerId,e);
   stick.id=e.pointerId;pad.classList.add('held');moveStick(e)
  };
  window.addEventListener('pointermove',moveStick,true);
- const releaseStick=e=>{if(e.pointerId===stick.id)resetStick()};
+ const releaseStick=e=>{if(e.pointerId===stick.id){
+   if(e.type==='pointerup')finishMoveEdge(stick.id,e,stick.x,stick.z);
+   resetStick()
+  }};
  pad.onlostpointercapture=releaseStick;
  for(const name of ['pointerup','pointercancel'])window.addEventListener(name,releaseStick,true);
  for(const name of ['touchend','touchcancel'])window.addEventListener(name,e=>{
-  if(!e.touches.length&&stick.id!==null)resetStick()
+  if(!e.touches.length&&stick.id!==null){
+   if(e.type==='touchend')finishMoveEdge(stick.id,e,stick.x,stick.z);
+   resetStick()
+  }
  },true);
  window.addEventListener('pagehide',clearKeys);
  for(let [button,mode] of [[$('control'),0],[$('attack'),1],[renderer.domElement,0]])bindShot(button,mode);
@@ -15358,6 +15425,7 @@ bindPhone();
 // carry a balance across a hit, a replay, a loading screen or a suspension.
 let rallyRunning=false,rallyInputAt=-Infinity;
 function resetRallyClock(){
+ moveEdge=null;
  prev=performance.now();
  rallyRunning=false
 }
@@ -21675,7 +21743,7 @@ globalThis.gameFlow={get screen(){return screen},get career(){return career},get
 })();
 
 function frame(now){
- const continuous=rallyRunning;
+ const continuous=rallyRunning,tap=sampleMoveEdge(now,continuous);
  rallyRunning=false;
  if(campusFilm.run(now)){prev=now;requestAnimationFrame(frame);return}
  // Keep a full-rate input loop. Save power only after an idle service setup.
@@ -21697,7 +21765,7 @@ function frame(now){
   else{
    dt=contactStep(shot,rallyStep(now,gap,continuous,dt));
    dt*=feedClock(shot);let elapsed=0;
-   while(elapsed<dt){let inc=min(dt-elapsed,1/120);tick(inc);elapsed+=inc;if(stopTime>0||(shot&&shot.elapsed===0))break}
+   while(elapsed<dt){let inc=min(dt-elapsed,1/120);if(tap&&elapsed<tap.seconds)tickMoveEdge(tap,inc);else tick(inc);elapsed+=inc;if(stopTime>0||(shot&&shot.elapsed===0))break}
   }
   render(min(dt,.066));parkArt.meter(now);presentFrame();
   if(!firstPaint&&!graphicsLost&&!renderer.getContext().isContextLost?.()){
